@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wawa เช็กราคา Mercari</title>
+<style>
+  :root { --bg:#f6f4ef; --card:#fff; --ink:#1d1d1d; --mute:#6b6b6b; --line:#e3ded4; --red:#c0392b; --green:#1e7a46; --blue:#1a5fb4; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif; background:var(--bg); color:var(--ink); font-size:18px; }
+  header { padding:14px 16px 8px; display:flex; justify-content:space-between; align-items:center; }
+  h1 { font-size:22px; margin:0; }
+  main { padding:0 12px 40px; }
+  button { font:inherit; font-size:20px; font-weight:600; border:0; border-radius:16px; padding:18px 22px; min-height:60px; background:var(--blue); color:#fff; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
+  .item { display:grid; grid-template-columns:120px 1fr; gap:12px; }
+  .item img { width:120px; height:120px; object-fit:cover; border-radius:10px; background:#eee; }
+  .kw { width:100%; font:inherit; font-size:18px; padding:12px; border:1px solid var(--line); border-radius:8px; }
+  .price { font-size:24px; font-weight:700; margin:6px 0; }
+  .yen { color:var(--ink); } .thb { color:var(--mute); font-size:18px; font-weight:500; }
+  .sold { color:var(--red); } .sale { color:var(--green); }
+  .mute { color:var(--mute); font-size:16px; }
+  .none { color:var(--mute); font-weight:600; }
+  a { color:var(--blue); text-decoration:none; }
+  details summary { cursor:pointer; color:var(--blue); font-size:17px; padding:8px 0; }
+  .other li { font-size:16px; margin:2px 0; }
+  #status { font-size:17px; color:var(--mute); min-height:20px; }
+  #preview { max-width:100%; border-radius:12px; display:block; }
+  .box { position:absolute; border:2px solid #ff3b30; border-radius:4px; }
+  input[type=file] { display:none; }
+  label.btn { display:inline-block; }
+  .settings input { width:100%; font:inherit; font-size:18px; padding:12px; border:1px solid var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+<header><h1>Wawa เช็กราคา Mercari</h1><button class="ghost" id="btnSettings">⚙︎ ตั้งค่า</button></header>
+<main>
+  <div class="card settings" id="settings" hidden>
+    <b>ตั้งค่า</b>
+    <p class="mute">SerpApi key (ใช้ค้นหาด้วยภาพ ฟรี 250 ครั้ง/เดือน) เก็บในเครื่องนี้เท่านั้น</p>
+    <input id="serpKey" placeholder="วาง key ที่นี่">
+    <p class="mute">อัตราแลกเปลี่ยน บาทต่อ 1 เยน</p>
+    <input id="rate" type="number" step="0.001" value="0.23">
+    <div class="row"><button id="btnSaveSettings">บันทึก</button></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label class="btn"><button type="button" onclick="document.getElementById('cam').click()">📷 ถ่ายรูป</button><input id="cam" type="file" accept="image/*" capture="environment"></label>
+      <label class="btn"><button type="button" class="ghost" onclick="document.getElementById('pick').click()">🖼 เลือกรูป</button><input id="pick" type="file" accept="image/*" multiple></label>
+      <label class="mute" style="font-size:18px;display:flex;align-items:center;gap:8px;padding:8px 0"><input type="checkbox" id="noSplit" style="width:26px;height:26px"> รูปนี้มีชิ้นเดียว (ไม่ต้องแยก)</label>
+    </div>
+    <div id="previewWrap" style="position:relative"><img id="preview" hidden></div>
+    <div class="row"><button id="btnGo" disabled style="width:100%">🔍 ค้นหาราคา</button><span id="status"></span></div>
+  </div>
+
+  <div id="results"></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

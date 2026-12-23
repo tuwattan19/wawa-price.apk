@@ -1,0 +1,8 @@
+{
+  "appId": "com.wawashop.pricecheck",
+  "appName": "Wawa เช็กราคา",
+  "webDir": "web",
+  "server": { "url": "https://torairicher1-web.github.io/wawa-price/", "cleartext": false },
+  "plugins": { "CapacitorHttp": { "enabled": true } },
+  "android": { "allowMixedContent": false }
+}

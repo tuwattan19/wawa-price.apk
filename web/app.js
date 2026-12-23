@@ -1,0 +1,117 @@
+import { prices } from "./mercari.js";
+import { splitItems, cropToBlob } from "./split.js";
+import { hostImage, lensSearch, pickKeyword, otherPrices, shorten } from "./lens.js";
+
+const $ = (id) => document.getElementById(id);
+const S = { key: localStorage.getItem("serpKey") || "", rate: Number(localStorage.getItem("rate") || 0.23) };
+$("serpKey").value = S.key; $("rate").value = S.rate;
+$("btnSettings").onclick = () => ($("settings").hidden = !$("settings").hidden);
+$("btnSaveSettings").onclick = () => {
+  S.key = $("serpKey").value.trim(); S.rate = Number($("rate").value) || 0.23;
+  localStorage.setItem("serpKey", S.key); localStorage.setItem("rate", S.rate); $("settings").hidden = true;
+};
+if (!S.key) $("settings").hidden = false;
+
+const yen = (n) => `¥${Number(n).toLocaleString("ja-JP")}`;
+const baht = (n) => `฿${Math.round(n * S.rate).toLocaleString("th-TH")}`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+let images = []; // HTMLImageElement[]
+const status = (t) => ($("status").textContent = t);
+
+async function loadFiles(files) {
+  images = [];
+  for (const f of files) {
+    const img = new Image(); img.src = URL.createObjectURL(f);
+    await img.decode(); images.push(img);
+  }
+  const p = $("preview"); p.src = images[0].src; p.hidden = false;
+  document.querySelectorAll(".box").forEach((b) => b.remove());
+  $("btnGo").disabled = !images.length;
+  status(images.length > 1 ? `${images.length} รูป` : "");
+}
+$("cam").onchange = (e) => loadFiles(e.target.files);
+$("pick").onchange = (e) => loadFiles(e.target.files);
+
+/** Mercari with keyword fallback: 6 -> 4 -> 3 words until >= 3 sold found */
+async function priceWithFallback(kw) {
+  let last = null;
+  for (const n of [6, 4, 3]) {
+    const k = shorten(kw, n);
+    if (last && k === last.kw) continue;
+    const r = await prices(k); last = { kw: k, ...r };
+    if (r.nSold >= 3) break;
+  }
+  return last;
+}
+
+$("btnGo").onclick = async () => {
+  if (!S.key) { $("settings").hidden = false; status("ใส่ SerpApi key ก่อน"); return; }
+  $("btnGo").disabled = true; $("results").innerHTML = "";
+  const rows = [];
+  try {
+    // 1) split
+    const crops = [];
+    for (const img of images) {
+      const boxes = $("noSplit").checked ? [{ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight }] : splitItems(img);
+      if (!boxes.length) boxes.push({ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight });
+      for (const b of boxes) crops.push({ img, box: b, blob: await cropToBlob(img, b) });
+    }
+    drawBoxes(crops.filter((c) => c.img === images[0]));
+    status(`แยกได้ ${crops.length} ชิ้น`);
+    // 2) per item: upload -> lens -> mercari
+    for (let i = 0; i < crops.length; i++) {
+      const c = crops[i]; const row = { thumb: URL.createObjectURL(c.blob), kw: "", other: [], m: null, err: "" };
+      rows.push(row); render(rows);
+      try {
+        status(`ชิ้น ${i + 1}/${crops.length}: ค้นหาด้วยภาพ…`);
+        const url = await hostImage(c.blob);
+        const matches = await lensSearch(url, S.key);
+        row.kw = pickKeyword(matches); row.other = otherPrices(matches);
+        if (!row.kw) { row.err = "หาไม่เจอ (Lens ไม่รู้จักรูปนี้)"; render(rows); continue; }
+        status(`ชิ้น ${i + 1}/${crops.length}: เช็กราคา Mercari…`);
+        row.m = await priceWithFallback(row.kw); row.kw = row.m.kw;
+      } catch (e) { row.err = e.message; }
+      render(rows);
+    }
+    status("เสร็จ");
+  } catch (e) { status("ผิดพลาด: " + e.message); }
+  $("btnGo").disabled = false;
+};
+
+function drawBoxes(crops) {
+  const p = $("preview"), sx = p.clientWidth / p.naturalWidth, sy = p.clientHeight / p.naturalHeight;
+  document.querySelectorAll(".box").forEach((b) => b.remove());
+  for (const { box } of crops) {
+    const d = document.createElement("div"); d.className = "box";
+    Object.assign(d.style, { left: box.x * sx + "px", top: box.y * sy + "px", width: box.w * sx + "px", height: box.h * sy + "px" });
+    $("previewWrap").appendChild(d);
+  }
+}
+
+function render(rows) {
+  const sorted = rows.map((r, i) => ({ r, i })).sort((a, b) => (b.r.m?.soldMax?.price || 0) - (a.r.m?.soldMax?.price || 0));
+  $("results").innerHTML = sorted.map(({ r, i }) => {
+    const m = r.m;
+    let body;
+    if (r.err) body = `<div class="none">${esc(r.err)}</div>`;
+    else if (!m) body = `<div class="mute">กำลังค้นหา…</div>`;
+    else if (!m.nSold && !m.cheapest) body = `<div class="none">หาไม่เจอใน Mercari ด้วยคำนี้ ลองแก้คำค้นแล้วกดค้นใหม่</div>`;
+    else body = `
+      <div class="price sold">ขายแล้วสูงสุด ${m.soldMax ? `<a href="${m.soldMax.url}" target="_blank"><span class="yen">${yen(m.soldMax.price)}</span></a> <span class="thb">${baht(m.soldMax.price)}</span>` : `<span class="none">หาไม่เจอ</span>`}</div>
+      <div class="mute">จากที่ขายไปล่าสุด ${m.nSold} ชิ้น</div>
+      <div class="price sale">ถูกสุดที่ยังขายอยู่ ${m.cheapest ? `<a href="${m.cheapest.url}" target="_blank"><span class="yen">${yen(m.cheapest.price)}</span></a> <span class="thb">${baht(m.cheapest.price)}</span> <span class="mute">(ขายอยู่ ${m.onSaleCount} ชิ้น)</span>` : `<span class="none">ไม่มี</span>`}</div>`;
+    const other = r.other.length ? `<details><summary>ราคาที่เว็บอื่น (${r.other.length})</summary><ul class="other">${r.other.map((o) => `<li><a href="${esc(o.link)}" target="_blank">${esc(o.source)}</a> ${esc(o.price)} <span class="mute">${esc(o.title)}</span></li>`).join("")}</ul></details>` : "";
+    return `<div class="card item" data-i="${i}"><img src="${r.thumb}"><div>
+      <input class="kw" value="${esc(r.kw)}" placeholder="คำค้น (แก้แล้วกด Enter เพื่อค้นใหม่)">
+      ${body}${other}</div></div>`;
+  }).join("");
+  $("results").querySelectorAll(".kw").forEach((inp) => {
+    inp.onkeydown = async (e) => {
+      if (e.key !== "Enter") return;
+      const r = rows[Number(inp.closest(".item").dataset.i)]; r.kw = inp.value.trim(); r.err = ""; r.m = null; render(rows);
+      try { r.m = await prices(r.kw); } catch (err) { r.err = err.message; }
+      render(rows);
+    };
+  });
+}
