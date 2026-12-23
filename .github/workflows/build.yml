@@ -19,9 +19,11 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - run: npm ci
       - run: npx cap sync android
-      - name: Decode keystore
-        env: { KEYSTORE_B64: "${{ secrets.KEYSTORE_B64 }}" }
-        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Decrypt signing key (needs secret KEYSTORE_PASSWORD)
+        env: { PW: "${{ secrets.KEYSTORE_PASSWORD }}" }
+        run: |
+          test -n "$PW" || { echo "::error::ยังไม่ได้ตั้ง secret KEYSTORE_PASSWORD (Settings > Secrets and variables > Actions)"; exit 1; }
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:PW
       - name: Build release APK
         working-directory: android
         env:
@@ -43,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+        with: { enablement: true }
       - uses: actions/upload-pages-artifact@v3
         with: { path: web }
       - id: d
