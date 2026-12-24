@@ -17,6 +17,27 @@ const baht = (n) => `฿${Math.round(n * S.rate).toLocaleString("th-TH")}`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 let images = []; // HTMLImageElement[]
+let boxes = [];  // boxes on images[0], in image pixels; user can add (drag) or remove (tap)
+const wrap = $("previewWrap"), prev = $("preview");
+const scale = () => ({ sx: prev.clientWidth / prev.naturalWidth, sy: prev.clientHeight / prev.naturalHeight });
+function drawBoxes() {
+  const { sx, sy } = scale();
+  document.querySelectorAll(".box").forEach((b) => b.remove());
+  boxes.forEach((box, i) => {
+    const d = document.createElement("div"); d.className = "box"; d.textContent = i + 1;
+    Object.assign(d.style, { left: box.x * sx + "px", top: box.y * sy + "px", width: box.w * sx + "px", height: box.h * sy + "px" });
+    d.onclick = (e) => { e.stopPropagation(); boxes.splice(i, 1); drawBoxes(); hint(); };
+    wrap.appendChild(d);
+  });
+}
+const hint = () => status(boxes.length ? `${boxes.length} ชิ้น (ลากนิ้วบนรูปเพื่อเพิ่มกรอบ แตะกรอบเพื่อลบ)` : "ลากนิ้วบนรูปเพื่อตีกรอบรอบของแต่ละชิ้น");
+// drag on the photo = new box
+let drag = null;
+const pt = (e) => { const r = prev.getBoundingClientRect(), { sx, sy } = scale(); return { x: Math.min(Math.max(e.clientX - r.left, 0), r.width) / sx, y: Math.min(Math.max(e.clientY - r.top, 0), r.height) / sy }; };
+wrap.onpointerdown = (e) => { if (prev.hidden || e.target.classList.contains("box")) return; drag = { a: pt(e), el: document.createElement("div") }; drag.el.className = "box new"; wrap.appendChild(drag.el); wrap.setPointerCapture(e.pointerId); };
+wrap.onpointermove = (e) => { if (!drag) return; const b = pt(e), { sx, sy } = scale(); const x = Math.min(drag.a.x, b.x), y = Math.min(drag.a.y, b.y); Object.assign(drag.el.style, { left: x * sx + "px", top: y * sy + "px", width: Math.abs(b.x - drag.a.x) * sx + "px", height: Math.abs(b.y - drag.a.y) * sy + "px" }); };
+wrap.onpointerup = (e) => { if (!drag) return; const b = pt(e); const box = { x: Math.min(drag.a.x, b.x), y: Math.min(drag.a.y, b.y), w: Math.abs(b.x - drag.a.x), h: Math.abs(b.y - drag.a.y) }; drag.el.remove(); drag = null; if (box.w > 20 && box.h > 20) boxes.push(box); drawBoxes(); hint(); };
+wrap.onpointercancel = () => { if (drag) drag.el.remove(); drag = null; };
 const status = (t) => ($("status").textContent = t);
 
 async function loadFiles(files) {
@@ -25,10 +46,10 @@ async function loadFiles(files) {
     const img = new Image(); img.src = URL.createObjectURL(f);
     await img.decode(); images.push(img);
   }
-  const p = $("preview"); p.src = images[0].src; p.hidden = false;
-  document.querySelectorAll(".box").forEach((b) => b.remove());
+  prev.src = images[0].src; prev.hidden = false; await new Promise((r) => requestAnimationFrame(r));
+  boxes = $("noSplit").checked ? [] : splitItems(images[0]);
+  drawBoxes(); hint();
   $("btnGo").disabled = !images.length;
-  status(images.length > 1 ? `${images.length} รูป` : "");
 }
 $("cam").onchange = (e) => loadFiles(e.target.files);
 $("pick").onchange = (e) => loadFiles(e.target.files);
@@ -53,11 +74,10 @@ $("btnGo").onclick = async () => {
     // 1) split
     const crops = [];
     for (const img of images) {
-      const boxes = $("noSplit").checked ? [{ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight }] : splitItems(img);
-      if (!boxes.length) boxes.push({ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight });
-      for (const b of boxes) crops.push({ img, box: b, blob: await cropToBlob(img, b) });
+      let bs = img === images[0] ? boxes : ($("noSplit").checked ? [] : splitItems(img));
+      if (!bs.length) bs = [{ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight }]; // no box = whole photo
+      for (const b of bs) crops.push({ img, box: b, blob: await cropToBlob(img, b) });
     }
-    drawBoxes(crops.filter((c) => c.img === images[0]));
     status(`แยกได้ ${crops.length} ชิ้น`);
     // 2) per item: upload -> lens -> mercari
     for (let i = 0; i < crops.length; i++) {
@@ -79,15 +99,6 @@ $("btnGo").onclick = async () => {
   $("btnGo").disabled = false;
 };
 
-function drawBoxes(crops) {
-  const p = $("preview"), sx = p.clientWidth / p.naturalWidth, sy = p.clientHeight / p.naturalHeight;
-  document.querySelectorAll(".box").forEach((b) => b.remove());
-  for (const { box } of crops) {
-    const d = document.createElement("div"); d.className = "box";
-    Object.assign(d.style, { left: box.x * sx + "px", top: box.y * sy + "px", width: box.w * sx + "px", height: box.h * sy + "px" });
-    $("previewWrap").appendChild(d);
-  }
-}
 
 function render(rows) {
   const sorted = rows.map((r, i) => ({ r, i })).sort((a, b) => (b.r.m?.soldMax?.price || 0) - (a.r.m?.soldMax?.price || 0));

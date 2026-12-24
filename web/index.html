@@ -29,7 +29,9 @@
   .other li { font-size:16px; margin:2px 0; }
   #status { font-size:17px; color:var(--mute); min-height:20px; }
   #preview { max-width:100%; border-radius:12px; display:block; }
-  .box { position:absolute; border:2px solid #ff3b30; border-radius:4px; }
+  .box { position:absolute; border:3px solid #ff3b30; border-radius:6px; color:#fff; background:rgba(255,59,48,.12); font-weight:700; font-size:18px; padding:2px 6px; text-shadow:0 0 3px #000; }
+  .box.new { border-style:dashed; }
+  #previewWrap { touch-action:none; user-select:none; -webkit-user-select:none; }
   input[type=file] { display:none; }
   label.btn { display:inline-block; }
   .settings input { width:100%; font:inherit; font-size:18px; padding:12px; border:1px solid var(--line); border-radius:8px; }
@@ -51,7 +53,7 @@
     <div class="row">
       <label class="btn"><button type="button" onclick="document.getElementById('cam').click()">📷 ถ่ายรูป</button><input id="cam" type="file" accept="image/*" capture="environment"></label>
       <label class="btn"><button type="button" class="ghost" onclick="document.getElementById('pick').click()">🖼 เลือกรูป</button><input id="pick" type="file" accept="image/*" multiple></label>
-      <label class="mute" style="font-size:18px;display:flex;align-items:center;gap:8px;padding:8px 0"><input type="checkbox" id="noSplit" style="width:26px;height:26px"> รูปนี้มีชิ้นเดียว (ไม่ต้องแยก)</label>
+      <label class="mute" style="font-size:18px;display:flex;align-items:center;gap:8px;padding:8px 0"><input type="checkbox" id="noSplit" style="width:26px;height:26px"> รูปนี้มีชิ้นเดียว (ไม่ต้องตีกรอบ)</label>
     </div>
     <div id="previewWrap" style="position:relative"><img id="preview" hidden></div>
     <div class="row"><button id="btnGo" disabled style="width:100%">🔍 ค้นหาราคา</button><span id="status"></span></div>
