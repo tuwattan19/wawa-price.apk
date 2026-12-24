@@ -60,3 +60,16 @@ export async function prices(keyword) {
   const soldMax = sold.items.reduce((a, b) => (!a || b.price > a.price ? b : a), null);
   return { nSold: sold.items.length, soldMax, cheapest: sale.items[0] || null, onSaleCount: sale.total };
 }
+
+/** Mercari's own image search: look-alike listings. blob = JPEG crop. Returns items like search(). */
+export async function imageSearch(blob, status = "all") {
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+  const st = status === "sold" ? ["STATUS_SOLD_OUT", "STATUS_TRADING"] : status === "on_sale" ? ["STATUS_ON_SALE"] : [];
+  const body = {
+    searchSessionId: crypto.randomUUID().replace(/-/g, ""), pageSize: 30, pageToken: "",
+    config: { responseToggles: ["WITH_FILTERING", "WITH_CATEGORY_FACETS_SUGGEST"] },
+    imageSearchCondition: { photoBinary: b64, searchCondition: cond("", st, "SORT_SIMILARITY", "ORDER_DESC") },
+  };
+  const j = await mercariPost("https://api.mercari.jp/v2/entities:imageSearch", body);
+  return (j.items || []).map((i) => ({ id: i.id, name: i.name, price: Number(i.price), status: i.status, url: `https://jp.mercari.com/${i.itemType === "ITEM_TYPE_BEYOND" ? "shops/product" : "item"}/${i.id}` }));
+}

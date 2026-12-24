@@ -55,3 +55,11 @@ export function cropToBlob(img, box, maxSide = 600) {
   c.getContext("2d").drawImage(img, box.x, box.y, box.w, box.h, 0, 0, c.width, c.height);
   return new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));
 }
+
+/** Re-encode a JPEG blob with longest side <= maxSide (Mercari image search wants ~400px). */
+export async function shrink(blob, maxSide = 400) {
+  const bmp = await createImageBitmap(blob); const s = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));
+}
