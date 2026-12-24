@@ -77,7 +77,6 @@ export const mercari = {
       return d?.price ? { ...mItem({ ...d, itemType: "" }), thumb: (d.thumbnails || [])[0] || "" } : null;
     } catch { return null; }
   },
-  page: (q, sold = true) => `https://jp.mercari.com/search?keyword=${encodeURIComponent(q)}${sold ? "&status=sold_out" : ""}`,
 };
 
 // ---------------------------------------------------------------- Yahoo! Auctions (also lists Yahoo! Flea Market items)
@@ -93,7 +92,6 @@ export const yahoo = {
       url: i.isFleamarketItem ? `https://paypayfleamarket.yahoo.co.jp/item/${i.auctionId}` : `https://auctions.yahoo.co.jp/jp/auction/${i.auctionId}`,
     })).filter((i) => i.price > 0);
   },
-  page: (q, sold = true) => sold ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}`,
 };
 
 // ---------------------------------------------------------------- Google Lens through SerpApi (250 free searches a month)
@@ -118,8 +116,8 @@ export const lens = {
   async quota(apiKey) { const j = await sa("/account.json?" + new URLSearchParams({ api_key: apiKey }), {}, 15000); return { left: j.total_searches_left, month: j.searches_per_month }; },
 };
 
-/** Suruga-ya blocks programs, so it is a link only; prices of it still show when Lens found them. */
-export const surugaPage = (q) => `https://www.suruga-ya.jp/search?category=&search_word=${encodeURIComponent(q)}`;
+/** True only when the page says it no longer exists. A shop that blocks programs (Suruga-ya) still opens in the browser. */
+export const gone = (url, ms = 6000) => Promise.race([fetch(url).then((r) => r.status === 404 || r.status === 410, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
 
 /** A listing photo as a Blob, or null. */
 export async function photo(url, ms = 9000) {

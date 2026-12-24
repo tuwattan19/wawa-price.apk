@@ -45,12 +45,18 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
   };
   L = L.filter((b) => !group(b)).filter((b) => !bad.some((k) => inter(b, k) / ar(b) > 0.7)).sort((p, q) => ar(q) - ar(p));
   const top = []; for (const b of L) if (top.every((k) => inter(b, k) / ar(b) <= 0.7)) top.push(b);
-  const big = top.length ? ar(top[0]) : 0; // crumbs beside real items are noise, small items in a pile are not
-  let keep = top.filter((b) => ar(b) > (top.length > 8 ? 0.06 : 0.1) * big), spare = [];
-  if (keep.length > 6) { // a cluttered scene: things cut off by the photo's edge and thin strips are background, offered but not selected
-    const cut = (b) => (b[0] < 0.005 || b[1] < 0.005 || b[2] > 0.995 || b[3] > 0.995) && b[4] < 0.9, thin = (b) => { const r = ((b[2] - b[0]) * W) / ((b[3] - b[1]) * H); return r > 3.8 || r < 1 / 3.8; };
-    spare = keep.filter((b) => cut(b) || thin(b)); keep = keep.filter((b) => !spare.includes(b)); if (!keep.length) { keep = spare; spare = []; }
+  // everything found but not clearly an item goes to spare: no box is drawn, a tap on the thing adds it
+  const largest = (l) => l.reduce((m, b) => Math.max(m, ar(b)), 0), big = largest(top), busy = top.filter((b) => ar(b) > 0.06 * big).length > 6;
+  let keep = top;
+  if (busy) { // a cluttered scene: things cut off by the photo's edge, thin strips and surfaces with things standing on them are background
+    const cut = (b) => (b[0] < 0.01 || b[1] < 0.01 || b[2] > 0.99 || b[3] > 0.99) && b[4] < 0.9, wide = (b) => ((b[2] - b[0]) * W) / ((b[3] - b[1]) * H), thin = (b) => wide(b) > 3.8 || wide(b) < 1 / 3.8;
+    const under = (b, l) => b[4] < 0.7 && wide(b) > 1.8 && l.filter((k) => k !== b && inter(k, b) > 0.15 * Math.min(ar(k), ar(b))).length > 2;
+    keep = top.filter((b) => !cut(b) && !thin(b)); keep = keep.filter((b, _, l) => !under(b, l)); if (!keep.length) keep = top;
   }
+  const min = (busy ? 0.25 : 0.2) * largest(keep); // four or more alike are goods laid out in rows, however small
+  const alike = (b) => keep.filter((k) => k[4] > 0.6 && ar(k) > 0.6 * ar(b) && ar(k) < 1.6 * ar(b)).length >= 4;
+  keep = keep.filter((b) => ar(b) >= min || (b[4] > 0.6 && alike(b)));
+  const spare = top.filter((b) => !keep.includes(b));
   const pad = (l) => l.map((b) => { const p = 0.02 * Math.max(b[2] - b[0], b[3] - b[1]); return [Math.max(0, b[0] - p), Math.max(0, b[1] - p), Math.min(1, b[2] + p), Math.min(1, b[3] + p), b[4]]; }), out = pad(keep);
   // reading order: rows top to bottom, then left to right
   const rh = out.reduce((s, b) => s + b[3] - b[1], 0) / (out.length || 1); out.sort((a, b) => a[1] + a[3] - b[1] - b[3]);

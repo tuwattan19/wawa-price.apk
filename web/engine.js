@@ -1,11 +1,13 @@
 // One crop in, one table row out. Picture search says what it is; listing photos are then compared with the crop,
 // so a price is called "real" only when the sold listing shows the same item.
-import { mercari, yahoo, lens, photo } from "./sources.js";
+import { mercari, yahoo, lens, photo, gone } from "./sources.js";
 import { keyword, isLot, isDeal, median, itemType, typeOf, textMatch } from "./match.js";
 
 /** Measured on 16 real items against 1,500 listing photos: unrelated items share at most 5 points; a sister item with the
  *  same frame or logo but another character shares more, yet only in one corner (cover); a set photo shows the item small (area). */
 export const isSame = (i) => i.pts >= 8 && (i.cover >= 0.44 || i.pts >= 28);
+/** Sure enough to open for the user as this very item: another picture of the same character in the same outfit reaches 0.50. */
+const exact = (i) => isSame(i) && i.cover >= 0.53;
 const maybe = (i) => i.pts >= 8 && i.cover >= 0.37 && !isSame(i);
 const alone = (i) => i.area >= 0.28;
 
@@ -17,7 +19,8 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
 /**
  * job.matches = an earlier Lens answer to reuse, so a retry costs no quota.
  * job = {blob (crop), small (≤400px crop), key (SerpApi), cmp:{ref,same,drop}, onStep(text)}
- * Returns {title, query, status:"real"|"est"|"none", sold, soldN, typical, sale, saleSure, list, lens, errs, via}
+ * shops = one listing per site whose picture shows this very item (alone or in a set); a site without one is left out.
+ * Returns {title, query, shops, status:"real"|"est"|"none", sold, soldN, typical, sale, saleSure, list, lens, errs, via}
  */
 export async function lookup(job) {
   const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "" }); };
@@ -36,7 +39,7 @@ export async function lookup(job) {
     const jobs = [];
     const run = (p, w) => jobs.push(p.then((l) => add(l, w), fail));
     // listings Lens itself recognised are the strongest candidates
-    const ids = [...new Set(matches.map((m) => m.link.match(/mercari\.com\/item\/(m\d+)/)?.[1]).filter(Boolean))].slice(0, 8);
+    const ids = [...new Set(matches.map((m) => m.link.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)/)?.[1]).filter(Boolean))].slice(0, 8);
     jobs.push(...ids.map((id) => mercari.get(id).then((i) => i && add([i], 6))));
     // picture search on Mercari: catches the item even when the words are wrong or Lens is down
     run(mercari.byImage(job.small), kw ? 0.6 : 3);
@@ -52,10 +55,28 @@ export async function lookup(job) {
     const all = [...ranked.filter((x) => x.i.sold).slice(0, 42), ...ranked.filter((x) => !x.i.sold).slice(0, 24)].sort((a, b) => b.r - a.r);
     const done = () => ({ ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: matches, errs, via });
     if (job.onPart) job.onPart(done());
+    // shops Lens found: their picture must pass the same check before they get a button
+    all.push(...matches.filter((m) => m.thumb && shopOf(m) && shopOf(m) !== "Mercari" && ![...pool.values()].some((i) => i.url === m.link)).slice(0, 12).map((i) => ({ i })));
     let at = 0; const lane = async () => { while (at < all.length) { const { i } = all[at++], b = await photo(i.thumb); if (b) { try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area }); } catch { i.pts = -1; } } if (job.onPart && at % 12 === 0) job.onPart(done()); } };
     await Promise.all(Array.from({ length: 6 }, lane));
   } finally { job.cmp.drop(ref); }
-  return { ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: matches, errs, via };
+  const v = verdict([...pool.values()], kw, matches), shops = [];
+  await Promise.all(Object.values(sellers([...pool.values()], matches, kw, v.type)).map(async (l) => { for (const s of l.slice(0, 3)) if (!s.check || !(await gone(s.url))) return shops.push(s); }));
+  return { ...v, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: matches, errs, via };
+}
+
+/** Name of the shop when the link is a page selling one thing there, else null (search pages, price archives, buy-back pages, news, social media). */
+const SHOPS = [["Mercari", /jp\.mercari\.com\/(item|shops\/product)\//], ["Yahoo Japan", /auctions\.yahoo\.co\.jp\/(jp\/)?auction\/|paypayfleamarket\.yahoo\.co\.jp\/item\//], ["Suruga-ya", /suruga-ya\.(jp|com\/(en|ja))\/product\//], ["Rakuma", /(item\.)?fril\.jp\/|rakuma\.rakuten\.co\.jp\/item/], ["Lashinbang", /lashinbang\.com\/products?\//], ["Mandarake", /mandarake\.co\.jp\/.*item/], ["Hard Off", /netmall\.hardoff\.co\.jp\/product\//], ["Book Off", /bookoffonline\.co\.jp\/|shopping\.bookoff\.co\.jp\/used\//], ["Toranoana", /toranoana\.jp\/.*item\//], ["Melonbooks", /melonbooks\.co\.jp\/detail/], ["AmiAmi", /amiami\.(jp|com)\/.*detail/], ["Animate", /animate-onlineshop\.jp\/.*(pd|products?)\//], ["eBay", /ebay\.[a-z.]+\/itm\//]];
+export const shopOf = (m) => SHOPS.find(([, re]) => re.test(m.url || m.link || ""))?.[0] || null;
+/** {shop: [listings, best first]}. Same picture and same kind of goods; still for sale before sold, alone before in a set, then cheapest. */
+export function sellers(items, matches, kw, type) {
+  const kind = (n) => !type || !typeOf(n) || typeOf(n) === type, out = {};
+  const put = (s) => (out[s.shop] ||= []).push({ ...s, rank: SHOPS.findIndex(([n]) => n === s.shop) });
+  for (const i of items) if (exact(i) && kind(i.name) && shopOf(i)) put({ shop: shopOf(i), url: i.url, price: i.price, sold: i.sold, set: isLot(i.name) || !alone(i) });
+  // a shop page can carry pictures of other goods, so its title has to agree too
+  for (const m of matches) if (exact(m) && kind(m.title) && shopOf(m) && shopOf(m) !== "Mercari" && textMatch(m.title, kw?.words || []) >= 0.5) put({ shop: shopOf(m), url: m.link, price: isYen(m) ? m.price : 0, sold: null, set: isLot(m.title) || !alone(m), check: true });
+  for (const k in out) out[k].sort((a, b) => (a.sold === true) - (b.sold === true) || a.set - b.set || a.price - b.price);
+  return out;
 }
 
 // later words are the rarer ones (character, edition), so they count more

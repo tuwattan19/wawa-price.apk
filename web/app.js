@@ -1,5 +1,5 @@
 // Screens: home -> photo with boxes -> table -> one item. Back walks the same path in reverse.
-import { lens, mercari, yahoo, surugaPage } from "./sources.js";
+import { lens, mercari, yahoo } from "./sources.js";
 import { lookup, siteRank, isYen } from "./engine.js";
 
 const COLORS = ["#1a73e8", "#1e8e3e", "#e8710a", "#a142f4", "#d93025", "#00838f", "#c2185b", "#6d4c41", "#3949ab", "#7c8500", "#ad1457", "#00695c"];
@@ -94,8 +94,8 @@ const VIEW = {
   photo: () => {
     const k = fit(innerWidth - 12, innerHeight - 330), n = boxes.length;
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>${detecting ? "กำลังหาชิ้นของ…" : `เจอ ${n} ชิ้น`}</b></div>${note ? `<div class="note">${esc(note)}</div>` : ""}
-    <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
-    <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ แตะเส้นประเพื่อเพิ่มชิ้นนั้น" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
+    <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => ({ b, i })).sort((p, q) => q.b.w * q.b.h - p.b.w * p.b.h).map(({ b, i }) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
+    <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ ชิ้นไหนไม่มีกรอบ แตะที่ของได้เลย" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
     <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>
     <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตา ${n || 1} จากที่เหลือ ${quota.left}</div>` : ""}</div></div>`;
   },
@@ -151,7 +151,7 @@ function itemHtml(row) {
     <div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
     ${r.kinds ? `<div class="note ok">ลายเดียวกันมีขายหลายแบบ: ${Object.entries(r.kinds).map(([k, v]) => `${esc(k)} ${yen(v)}`).join(", ")}</div>` : ""}
     ${r.errs.map((e) => `<div class="note">${esc(e.message)}</div>`).join("")}
-    ${q ? `<div class="go"><a href="${web(mercari.page(q))}" target="_blank" rel="noreferrer noopener">ดูใน Mercari</a><a href="${web(yahoo.page(q))}" target="_blank" rel="noreferrer noopener">ดูใน Yahoo Japan</a><a href="${web(surugaPage(q))}" target="_blank" rel="noreferrer noopener">ดูใน Suruga-ya</a><a href="${web(mercari.page(q, false))}" target="_blank" rel="noreferrer noopener">Mercari ทั้งหมด</a></div>` : ""}
+    ${r.shops?.length ? `<h2>เปิดดูประกาศของชิ้นนี้ <small>รูปตรงกัน</small></h2><div class="go">${r.shops.map((s) => `<a href="${web(s.url)}" target="_blank" rel="noreferrer noopener">${s.shop}<small>${[s.price ? yen(s.price) : "", s.sold === true ? "ขายแล้ว" : s.sold === false ? "ยังขายอยู่" : "", s.set ? "ขายเป็นชุด" : ""].filter(Boolean).join(" ")}</small></a>`).join("")}</div>` : ""}
     ${sec("ขายได้จริง", "รูปตรงกับของชิ้นนี้", L.filter((i) => i.sure && i.sold).sort(byPrice))}
     ${sec("ยังขายอยู่", "รูปตรงกับของชิ้นนี้", L.filter((i) => i.sure && !i.sold).sort((a, b) => a.price - b.price))}
     ${sec("ขายเป็นชุดหรือแบบอื่น", "มีของชิ้นนี้อยู่ในรูป", L.filter((i) => !i.sure && i.pts >= 8).sort(byPrice))}
@@ -184,7 +184,7 @@ function gestures() {
   const mark = () => root.querySelectorAll("#edit .box").forEach((b, n) => b.classList.toggle("sel", n === sel));
   const end = (e) => {
     if (!g || e.pointerId !== g.id) return; const d = g; g = null; held = false;
-    if (!d.moved && d.ghost !== undefined) { boxes.push(spare.splice(Number(d.ghost), 1)[0]); sel = -1; }
+    if (!d.moved && d.ghost !== undefined && sel < 0) { boxes.push(spare.splice(Number(d.ghost), 1)[0]); sel = -1; }
     else if (!d.moved) sel = d.i >= 0 && d.i !== sel ? d.i : d.h ? sel : -1;
     else if (d.act === "new" && (boxes[d.i].w * d.k < 24 || boxes[d.i].h * d.k < 24)) { boxes.splice(d.i, 1); sel = -1; }
     else note = ""; draw();
