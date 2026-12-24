@@ -23,7 +23,7 @@ jobs:
           sed -i 's#"https://serpapi.com"#"http://10.0.2.2:9000"#' web/sources.js
           sed -i 's#"allowMixedContent": false#"allowMixedContent": true#' capacitor.config.json
           sed -i 's#<application#<application android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
-          node tools/stamp.mjs 1
+          node tools/stamp.mjs 99999 # above any release, or the app updates itself to the published files
           npx cap sync android
       - run: chmod +x gradlew; for i in 1 2 3 4; do ./gradlew assembleDebug --no-daemon -q && exit 0; sleep $((i*45)); done; exit 1
         working-directory: android
