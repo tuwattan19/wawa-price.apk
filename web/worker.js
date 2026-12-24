@@ -24,11 +24,7 @@ async function run(bmp, size) {
   return K;
 }
 export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
-  const K = []; for (const b of all.filter((b) => ar(b) > 0.003 && ar(b) < 0.5).sort((p, q) => q[4] - p[4])) {
-    const k = K.findIndex((k) => iou(b, k) >= 0.6); if (k < 0) { K.push(b); continue; }
-    // two readings of one thing: take the larger when it is nearly as sure, the smaller one often misses an edge
-    if (ar(b) > ar(K[k]) && b[4] >= 0.6 && inter(b, K[k]) / ar(K[k]) > 0.9) K[k] = [b[0], b[1], b[2], b[3], K[k][4]];
-  }
+  const shape = (b) => ((b[2] - b[0]) * W) / ((b[3] - b[1]) * H), edges = (b) => (b[0] < 0.02) + (b[1] < 0.02) + (b[2] > 0.98) + (b[3] > 0.98);
   const stats = (b, inset) => {
     const x0 = Math.floor((b[0] + (b[2] - b[0]) * inset) * W), x1 = Math.ceil((b[2] - (b[2] - b[0]) * inset) * W), y0 = Math.floor((b[1] + (b[3] - b[1]) * inset) * H), y1 = Math.ceil((b[3] - (b[3] - b[1]) * inset) * H), V = [], S = [];
     for (let y = y0; y < Math.min(H, y1); y++) for (let x = x0; x < Math.min(W, x1); x++) { const p = (y * W + x) * 4, mx = Math.max(px[p], px[p + 1], px[p + 2]), mn = Math.min(px[p], px[p + 1], px[p + 2]); V.push(mx); S.push(mx ? ((mx - mn) * 255) / mx : 0); }
@@ -36,15 +32,33 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
   };
   const paper = (b) => { const { V, S } = stats(b, 0.06), med = Uint8Array.from(V).sort()[V.length >> 1]; let n = 0; for (let i = 0; i < V.length; i++) if (Math.abs(V[i] - med) < 28 && S[i] < 45) n++; return n / V.length; };
   const ruler = (b) => { const w = (b[2] - b[0]) * W, h = (b[3] - b[1]) * H, lo = Math.max(w, h), sh = Math.min(w, h); if (lo / sh < 3.2 || (w > h ? b[2] - b[0] : b[3] - b[1]) < 0.5) return false; const { S } = stats(b, 0); return S.filter((s) => s < 50).length / S.length > 0.6; };
-  const bad = K.filter((b) => ar(b) > 0.01 && (ruler(b) || paper(b) > 0.75)); let L = K.filter((b) => !bad.includes(b)); const by = [...L].sort((p, q) => ar(q) - ar(p));
+  // one thing filling the photo is an item; the table or cloth reaches the photo's edges
+  const fit = all.filter((b) => ar(b) > 0.003 && (ar(b) < 0.5 || (ar(b) < 0.8 && b[4] >= 0.6 && edges(b) < 2)));
+  const cards = fit.filter((b) => ar(b) > 0.01 && ar(b) < 0.5 && b[4] > 0.5 && paper(b) > 0.75);
+  // the shop's own name card touching an item: never one thing, and the card must not leave the phone
+  const carded = (b) => b[4] < 0.85 && !cards.includes(b) && cards.some((k) => { const c = inter(b, k) / ar(k); return ar(k) > 0.05 * ar(b) && ar(k) < 0.8 * ar(b) && c > 0.3 && (b[4] < 0.6 || c < 0.9); });
+  const K = []; for (const b of fit.filter((b) => !carded(b)).sort((p, q) => q[4] - p[4])) {
+    const k = K.findIndex((k) => iou(b, k) >= 0.6); if (k < 0) { K.push(b); continue; }
+    // two readings of one thing: take the larger when it is nearly as sure, the smaller one often misses an edge
+    if (ar(b) > ar(K[k]) && b[4] >= 0.6 && inter(b, K[k]) / ar(K[k]) > 0.9 && (ar(b) < 0.4 || b[4] > K[k][4] - 0.1) && !fit.some((o) => o[4] > 0.8 && inter(o, b) > 0.15 * ar(o) && inter(o, K[k]) < 0.1 * ar(o))) K[k] = [b[0], b[1], b[2], b[3], K[k][4]];
+  }
+  const bad = K.filter((b) => ar(b) > 0.01 && (ruler(b) || (ar(b) < 0.5 && paper(b) > 0.75))); let L = K.filter((b) => !bad.includes(b)); const by = [...L].sort((p, q) => ar(q) - ar(p));
+  const parts = (b) => { const ch = []; for (const k of by) if (k !== b && ar(k) > 0.15 * ar(b) && ar(k) < 0.75 * ar(b) && k[4] >= b[4] - 0.15 && inter(k, b) / ar(k) > 0.85 && ch.every((c) => inter(k, c) < 0.2 * Math.min(ar(k), ar(c)))) ch.push(k); return ch; }, fills = (ch, b, n) => ch.reduce((s, c) => s + ar(c), 0) > n * ar(b);
   // a weak box that is really several separate items next to each other
-  const group = (b) => {
-    if (b[4] >= 0.6) return false; const ch = [];
-    for (const k of by) if (k !== b && ar(k) > 0.15 * ar(b) && ar(k) < 0.75 * ar(b) && k[4] >= b[4] - 0.15 && inter(k, b) / ar(k) > 0.85 && ch.every((c) => inter(k, c) < 0.2 * Math.min(ar(k), ar(c)))) ch.push(k);
-    return ch.length > 1 && ch.reduce((s, c) => s + ar(c), 0) > 0.5 * ar(b);
-  };
-  L = L.filter((b) => !group(b)).filter((b) => !bad.some((k) => inter(b, k) / ar(b) > 0.7)).sort((p, q) => ar(q) - ar(p));
-  const top = []; for (const b of L) if (top.every((k) => inter(b, k) / ar(b) <= 0.7)) top.push(b);
+  const group = (b) => { if (b[4] >= 0.6) return false; const ch = parts(b); return ch.length > 1 && fills(ch, b, 0.5); };
+  // a weak box around or across a clear one: the clear one is the item
+  const vague = (b) => b[4] < 0.5 && L.some((k) => k[4] >= 0.6 && k[4] > b[4] + 0.2 && ar(k) > 0.42 * ar(b) && inter(b, k) > 0.3 * Math.min(ar(b), ar(k)));
+  L = L.filter((b) => !group(b) && !vague(b)).filter((b) => !bad.some((k) => inter(b, k) / ar(b) > 0.7)).sort((p, q) => ar(q) - ar(p));
+  const outer = (l, n = 0.7) => { const t = []; for (const b of l) if (t.every((k) => inter(b, k) / ar(b) <= n)) t.push(b); return t; };
+  let top = outer(L);
+  if (top.length <= 6) {
+    top = outer(L, 0.55);
+    // two or three alike in one bag are separate goods, however clearly the bag itself is seen
+    const whole = new Set(), bags = new Set();
+    for (const b of L) { if (whole.has(b)) continue; const ch = parts(b); if (ch.length > 1 && ch.length < 4 && ch.every((c) => c[4] >= 0.55 && ar(c) > 0.6 * ar(ch[0]) && Math.abs(Math.log(shape(c) / shape(ch[0]))) < 0.3) && fills(ch, b, 0.35)) { bags.add(b); ch.forEach((c) => whole.add(c)); } }
+    // what is left of the bag around them (a corner, a strip across both) is not an item
+    if (bags.size) top = outer(L.filter((b) => !bags.has(b) && (whole.has(b) || [...whole].reduce((s, c) => s + inter(b, c), 0) < 0.25 * ar(b))), 0.55);
+  }
   // everything found but not clearly an item goes to spare: no box is drawn, a tap on the thing adds it
   const largest = (l) => l.reduce((m, b) => Math.max(m, ar(b)), 0), big = largest(top), busy = top.filter((b) => ar(b) > 0.06 * big).length > 6;
   let keep = top;
@@ -55,9 +69,18 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
   }
   const min = (busy ? 0.25 : 0.2) * largest(keep); // four or more alike are goods laid out in rows, however small
   const alike = (b) => keep.filter((k) => k[4] > 0.6 && ar(k) > 0.6 * ar(b) && ar(k) < 1.6 * ar(b)).length >= 4;
-  keep = keep.filter((b) => ar(b) >= min || (b[4] > 0.6 && alike(b)));
-  const spare = top.filter((b) => !keep.includes(b));
-  const pad = (l) => l.map((b) => { const p = 0.02 * Math.max(b[2] - b[0], b[3] - b[1]); return [Math.max(0, b[0] - p), Math.max(0, b[1] - p), Math.min(1, b[2] + p), Math.min(1, b[3] + p), b[4]]; }), out = pad(keep);
+  keep = keep.filter((b) => ar(b) >= min || (b[4] > 0.6 && ar(b) > 0.03 * largest(keep) && alike(b)));
+  if (!busy) { const whole = keep.filter((b) => b[4] >= 0.6 || edges(b) < 2); if (whole.length) keep = whole; // a weak box running off two sides is the scene
+    // nothing seen clearly: one thing held up close, so take the box that stands free of the photo's edges
+    if (keep.every((b) => b[4] < 0.5)) { const free = all.filter((b) => ar(b) > 0.15 && ar(b) < 0.8 && !edges(b) && !carded(b)).sort((p, q) => ar(q) - ar(p))[0]; if (free) keep = [free]; }
+    const clear = keep.filter((b) => b[4] >= 0.8 || (shape(b) < 5 && shape(b) > 0.2)); if (clear.length) keep = clear; // the empty end of a bag
+    // a flat base with a figure standing on it is one thing
+    for (const b of [...keep]) { const f = keep.find((k) => k !== b && shape(b) > 2.2 && b[3] - b[1] < 0.5 * (k[3] - k[1]) && Math.min(k[2], b[2]) - Math.max(k[0], b[0]) > 0.7 * (k[2] - k[0]) && k[3] > b[1] && k[3] < b[3] + 0.02 && k[1] < b[1]); if (f) keep = [...keep.filter((k) => k !== b && k !== f), [Math.min(b[0], f[0]), f[1], Math.max(b[2], f[2]), Math.max(b[3], f[3]), f[4]]]; }
+  }
+  const spare = top.filter((b) => !keep.some((k) => iou(b, k) > 0.5));
+  // the name card reaching in from one side is cut off
+  const trim = (b) => { b = [...b]; for (const k of cards) if (inter(b, k) > 0) { const w = b[2] - b[0], h = b[3] - b[1], c = [[1, 1, b[3] - k[1], h], [1, -1, k[3] - b[1], h], [0, 1, b[2] - k[0], w], [0, -1, k[2] - b[0], w]].sort((p, q) => p[2] / p[3] - q[2] / q[3])[0]; if (c[2] < 0.25 * c[3]) { if (c[1] > 0) b[2 + c[0]] = k[c[0]]; else b[c[0]] = k[2 + c[0]]; } } return b; };
+  const pad = (l) => l.map((b) => { const p = 0.02 * Math.max(b[2] - b[0], b[3] - b[1]); return [Math.max(0, b[0] - p), Math.max(0, b[1] - p), Math.min(1, b[2] + p), Math.min(1, b[3] + p), b[4]]; }).map(trim), out = pad(keep);
   // reading order: rows top to bottom, then left to right
   const rh = out.reduce((s, b) => s + b[3] - b[1], 0) / (out.length || 1); out.sort((a, b) => a[1] + a[3] - b[1] - b[3]);
   const rows = []; for (const b of out) { const c = (b[1] + b[3]) / 2, r = rows[rows.length - 1]; if (r && c - r.c < rh * 0.5) { r.b.push(b); } else rows.push({ c, b: [b] }); }
@@ -73,9 +96,10 @@ async function feat(bmp, side) {
 const refs = new Map();
 const ops = {
   async init(m) { base = m.base; },
-  async load() { await model(); },
-  async detect({ bmp }) {
-    await model(); const all = [...(await run(bmp, 384)), ...(await run(bmp, 640))];
+  // one empty run: the first pass on a phone is much slower than the next ones, so it happens before the photo comes
+  async load({ size }) { await model(); await run(new OffscreenCanvas(size, size * 0.75), size); },
+  async look({ bmp, size }) { await model(); const l = await run(bmp, size); bmp.close(); return l; },
+  async choose({ bmp, all }) {
     const s = 500 / Math.max(bmp.width, bmp.height), W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), px = pixels(bmp, W, H); bmp.close(); return choose(all, W, H, px);
   },
   async ref({ key, blob }) { const bmp = await createImageBitmap(blob); refs.set(key, await feat(bmp, 320)); bmp.close(); },

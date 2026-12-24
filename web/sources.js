@@ -27,7 +27,7 @@ function gate(n) { let free = n; const q = []; return async (fn) => { if (!free)
 async function twice(fn) { try { return await fn(); } catch (e) { if (!/NET|HTTP 5|HTTP 429/.test(e.code || "")) throw e; await new Promise((r) => setTimeout(r, 1200)); return fn(); } }
 
 // ---------------------------------------------------------------- Mercari (api.mercari.jp, DPoP signed like the web site)
-const M = "Mercari", mGate = gate(5);
+const M = "Mercari", mGate = gate(8);
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64s = (s) => b64u(new TextEncoder().encode(s));
 let keyP;
@@ -80,8 +80,12 @@ export const mercari = {
 };
 
 // ---------------------------------------------------------------- Yahoo! Auctions (also lists Yahoo! Flea Market items)
-const Y = "Yahoo Japan", yGate = gate(3);
+const Y = "Yahoo Japan", yGate = gate(4);
 export const yahoo = {
+  /** One Flea Market listing by id (the ones Lens links to), or null when it was removed. */
+  async get(id) {
+    try { const d = json(Y, await yGate(() => http(Y, `https://paypayfleamarket.yahoo.co.jp/api/item/v2/items/${id}`, {}, 8000))); return d.price > 0 ? { src: "yahoo", id: d.id, name: d.title || "", price: d.price, sold: d.status !== "OPEN", thumb: d.images?.[0]?.url || d.thumbnailImageUrl || "", url: `https://paypayfleamarket.yahoo.co.jp/item/${d.id}` } : null; } catch { return null; }
+  },
   async search(q, st, n = 50) {
     const url = st === "sold" ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}&b=1&n=${n}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}&b=1&n=${n}`;
     const t = await yGate(() => twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 15000)));
@@ -95,7 +99,7 @@ export const yahoo = {
 };
 
 // ---------------------------------------------------------------- Google Lens through SerpApi (250 free searches a month)
-const L = "Google Lens", lGate = gate(3), SA = "https://serpapi.com";
+const L = "Google Lens", lGate = gate(5), SA = "https://serpapi.com";
 const lErr = (msg) => new SiteError(L, /run out|exceed|limit/i.test(msg) ? "QUOTA" : /api.?key|unauthor/i.test(msg) ? "KEY" : "API", msg);
 const sa = async (path, opt, ms) => {
   let j; try { j = json(L, await http(L, SA + path, opt, ms)); }

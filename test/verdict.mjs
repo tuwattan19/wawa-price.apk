@@ -1,5 +1,5 @@
 // Price rules, no network: node test/verdict.mjs
-import assert from "assert"; import { verdict } from "../web/engine.js";
+import assert from "assert"; import { isLot, isMixed } from "../web/match.js"; import { verdict } from "../web/engine.js";
 const it = (price, sold, name = "ワンピース ルフィ フィギュア", x = {}) => ({ src: "mercari", id: String(Math.random()), name, price, sold, pts: 0, cover: 0, area: 0, ...x }), kw = { title: "ワンピース ルフィ フィギュア", words: ["ワンピース", "ルフィ", "フィギュア"] }, same = { pts: 40, cover: 0.8, area: 0.6 };
 let v = verdict([it(1200, true), it(1500, true), it(1800, true), it(1, true), it(22000, true), it(100, false), it(900, false)], kw, []);
 assert.deepEqual([v.status, v.price, v.low, v.high, v.sale.price, v.saleSure], ["est", 1500, 1200, 1800, 900, false]);
@@ -10,7 +10,15 @@ v = verdict([800, 700, 4500].map((p) => it(p, true, undefined, same)), kw, []); 
 v = verdict([it(500, false), it(700, false)], kw, []); assert.equal(v.sale.price, 500); assert.equal(verdict([], kw, []).status, "none");
 v = verdict([it(5000, true, "b*7様 ワンピース ルフィ フィギュア")], kw, []); assert.equal(v.status, "none");
 v = verdict([], kw, [900, 1000, 100, 22000].map((price) => ({ title: "x", link: "https://a.jp/", site: "駿河屋", price, cur: "￥", priceText: "" }))); assert.deepEqual([v.status, v.low, v.high], ["est", 900, 1000]);
-v = verdict([it(500, true), it(600, true), it(700, true), it(10000, true)], kw, []); assert.deepEqual([v.price, v.high, v.rare, v.list[0].price], [600, 700, 10000, 10000]);
+v = verdict([it(500, true), it(600, true), it(700, true), it(10000, true)], kw, []); assert.deepEqual([v.price, v.high, v.rare.price], [600, 700, 10000]); assert.equal(v.list.filter((i) => i.used).length, 3); // the listings behind an estimate can be shown
+v = verdict([1399, 3666, 6999].map((p) => it(p, true)).concat(it(350, false, undefined, same), it(450, false, undefined, same)), kw, []); // the same picture on offer beats similar titles (user's badge, 25 Dec 2026)
+assert.deepEqual([v.status, v.price, v.saleN.mercari], ["sale", 350, 2]);
+v = verdict([it(35500, true, undefined, same), it(1055, false, undefined, same), it(1400, false, undefined, same)], kw, []); assert.deepEqual([v.status, v.price], ["sale", 1055]); // "x80" in the photo only
+v = verdict([it(1188, true, undefined, same), it(1055, false), it(1414, false)], kw, []); assert.deepEqual([v.status, v.sale.price, v.saleSure, v.saleN], ["real", 1055, false, { mercari: 0, yahoo: 0, look: 0, name: 2 }]);
+{ const k = { title: "figma ニーア 2B", words: ["ニーア", "2B"] }, n = (p, t) => it(p, true, t), m = ["figma ニーア 2B", "一番くじ ニーア 2B フィギュア", "ニーア 2B 1/4 フィギュア"].map((title) => ({ title, link: "", site: "", price: 0, cur: "", priceText: "" }));
+  v = verdict([n(9000, "figma ニーア 2B"), n(10000, "figma ニーア 2B 可動"), n(11000, "figma ニーア 2B 美品"), n(3000, "一番くじ ニーア 2B"), n(3300, "一番くじ ニーア 2B A賞"), n(39000, "ニーア 2B 1/4"), n(38000, "FREEing ニーア 2B")], k, m);
+  assert.deepEqual([v.price, v.low, v.high, v.lines.map((l) => [l.line, l.price]), v.choose], [10000, 9000, 11000, [["figma", 10000], ["一番くじ", 3000], ["1/4", 38000]], undefined]); }
+for (const [t, w] of [["缶バッジ 80個", 1], ["缶バッジ ×80", 1], ["フィギュア 全1種", 0], ["全6種 コンプ", 1], ["1点のみ", 0], ["グッズ キャラ分け", 1]]) assert.equal(isLot(t), !!w, t); assert(isMixed("アクリルスタンド 缶バッジ") && !isMixed("CD特典 缶バッジ"));
 console.log("verdict ok");
 // site buttons: only listings whose picture is this item; same name with another picture never counts
 { const { sellers } = await import("../web/engine.js"), M = (id, o, x = same) => ({ ...it(o.price, o.sold, o.name, x), url: "https://jp.mercari.com/item/" + id }), L = (link, title, x) => ({ link, title, site: "", price: 0, cur: "", priceText: "", ...x }), t = "ワンピース ルフィ フィギュア";
@@ -19,3 +27,11 @@ console.log("verdict ok");
   assert.deepEqual(Object.keys(s), ["Mercari", "Suruga-ya"]); assert.deepEqual(s.Mercari.map((i) => i.url.slice(-2)), ["m2", "m3", "m1"]); assert.equal(s["Suruga-ya"].length, 1);
   assert.deepEqual(sellers([M("m3", { price: 300, sold: true, name: t + " 3点セット" })], [], kw, "フィギュア").Mercari[0].set, true); }
 console.log("buttons ok");
+
+// reasons and background lines (user, 25 Dec 2026): nothing is said without listings that say it
+{ const { about } = await import("../web/engine.js"), L = { lens: 0, thumb: "" };
+  v = verdict([it(25000, true, "鬼滅の刃 アクリルスタンド", { lens: 1 })], { title: "x", words: ["アクリルスタンド"] }, []); assert.deepEqual([v.status, v.unknown, v.price], ["none", true, null]); // only the kind of goods is known: no price
+  v = verdict([it(15500, true, "ワンピース ルフィ フィギュア 東京センター限定", L), it(2100, false, undefined, { lens: 5 })], kw, []); assert.deepEqual([v.price, v.why, v.about, v.saleFrom], [15500, "look", ["shop"], "name"]);
+  v = verdict([it(3800, true, undefined, { lens: 17 }), ...[5000, 5500, 6000, 7000, 8000].map((p) => it(p, true))], kw, []); assert.deepEqual([v.price, v.why], [5500, "name"]); // one far-down match does not beat the group
+  assert.deepEqual(about(["一番くじ A賞", "一番くじ ルフィ", "ルフィ"]), ["kuji"]); assert.deepEqual(about(["限定 ルフィ", "ルフィ", "ルフィ 2"]), []); }
+console.log("reasons ok");
