@@ -31,9 +31,9 @@ for (let i = 0; i < 3; i++) { await p.evaluate(() => document.querySelector('[da
   await tap(/shutter_button/); await sleep(3000); await shot("c3"); await tap(/done_button|review_approve|text="OK"|text="Done"/); await sleep(4000); await shot("c4");
   const got = await p.evaluate(() => { const i = document.querySelector("#edit img"); return i && i.naturalWidth; }); ok("photo from the camera arrives in the app", got > 300, String(got)); if (got) { for (let i = 0; i < 200 && await p.evaluate(() => !!document.querySelector(".hint .wait")); i++) await sleep(300); await shot("c5"); }
   await p.evaluate(() => { for (let i = 0; i < 4 && !document.querySelector(".home"); i++) window.wawaBack(); }); await sleep(800); }
-// a test photo made of three live listings on a grey cloth
+// a test photo made of three listings, each showing one badge, on a grey cloth
 const made = await p.evaluate(async () => {
-  const src = await import("./sources.js"), L = (await src.mercari.search("NIKKE 缶バッジ FunnyFace", "sold", 30)).filter((i) => i.thumb.includes("mercdn")).slice(0, 3), c = document.createElement("canvas"); c.width = 1800; c.height = 1300; const x = c.getContext("2d"); x.fillStyle = "#9a9a96"; x.fillRect(0, 0, 1800, 1300);
+  const src = await import("./sources.js"), L = (await Promise.all(["m13857072686", "m11332253866", "m71609166584"].map((id) => src.mercari.get(id)))).filter(Boolean), c = document.createElement("canvas"); c.width = 1800; c.height = 1300; const x = c.getContext("2d"); x.fillStyle = "#9a9a96"; x.fillRect(0, 0, 1800, 1300);
   let k = 0; for (const i of L) { const b = await src.photo(`https://static.mercdn.net/item/detail/orig/photos/${i.id}_1.jpg`); const m = await createImageBitmap(b), s = Math.min(480 / m.width, 480 / m.height); x.drawImage(m, 80 + k++ * 570, 350, m.width * s, m.height * s); }
   const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92)); window.__f = new File([blob], "t.jpg", { type: "image/jpeg" }); return L.map((i) => ({ name: i.name, price: i.price, thumb: i.thumb }));
 }); titles = made.map((m) => m.name);
