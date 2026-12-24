@@ -123,11 +123,12 @@ function sorted() {
   return [...rows].sort((a, b) => { const x = v(a), y = v(b); if (x === null || y === null) return x === y ? a.i - b.i : x === null ? 1 : -1; return (typeof x === "string" ? x.localeCompare(y, "ja") : x - y) * sort.dir || a.i - b.i; });
 }
 const LABEL = { real: ["real", "ราคาขายได้จริง"], est: ["est", "ราคาคาดการณ์"] };
-function priceHtml(r) {
+function priceHtml(r, full = false) {
   if (r.status === "none") return `<div class="none">${r.errs?.length ? "ค้นไม่ได้" : "ไม่พบราคา"}</div>`;
   const [cls, name] = LABEL[r.status];
-  const sub = r.kinds ? "มีหลายแบบ แตะดู" : r.status === "real" ? (r.soldN > 1 ? `สูงสุดจาก ${r.soldN} ชิ้น` : "ขายแล้ว 1 ชิ้น") : r.from === "site" ? "จากเว็บอื่น ไม่พบใน Mercari" : r.soldN > 1 ? `ของคล้ายกัน ${r.soldN} ชิ้น` : "จากของคล้ายกัน 1 ชิ้น";
-  return `<div class="yen ${cls}">${r.status === "est" ? "≈" : ""}${yen(r.price)}</div><div class="thb">${thb(r.price)}</div><div class="tag ${cls}">${name}</div><div class="sub">${sub}</div>`;
+  const wide = full ? "" : r.high > r.low * 1.3 ? (r.status === "real" ? ` สูงสุด ${yen(r.high)} (${thb(r.high)})` : ` ${yen(r.low)} ถึง ${yen(r.high)}`) : "";
+  const sub = r.kinds ? "มีหลายแบบ แตะดู" : (r.status === "real" ? `ขายแล้ว ${r.soldN} ชิ้น` : r.from === "site" ? "จากเว็บอื่น" : `ของคล้ายกัน ${r.soldN} ชิ้น`) + wide;
+  return `<div class="yen ${cls}">${r.status === "est" ? "≈" : ""}${yen(r.price)}</div><div class="thb">${thb(r.price)}</div><div class="tag ${cls}">${name}</div><div class="sub">${sub}</div>${r.rare ? `<div class="sub rare">เคยมีตัวแพงถึง ${yen(r.rare)} แตะเทียบรูป</div>` : ""}`;
 }
 const saleHtml = (r) => r.sale ? `<div class="yen">${r.saleSure ? "" : "≈"}${yen(r.sale.price)}</div><div class="thb">${thb(r.sale.price)}</div><div class="sub">${r.sale.src === "yahoo" ? "Yahoo" : "Mercari"}</div>` : `<div class="none">ไม่มี</div>`;
 function rowHtml(row) {
@@ -135,23 +136,26 @@ function rowHtml(row) {
   return `<tr class="item${r && r.price >= S.hot && (r.status === "real" || r.soldN > 2) ? " hot" : ""}" data-row="${row.i}" tabindex="0"><td><div class="who"><div class="pic" style="--c:${c}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}<i>${row.i + 1}</i></div><div class="name">${r ? esc(r.title || (row.done ? "ไม่รู้ว่าคืออะไร" : "")) : ""}</div></div></td>
     <td class="num">${r ? (r.status === "none" && !row.done ? "" : priceHtml(r)) : ""}${busy}</td><td class="num sale">${r && (row.done || r.sale) ? saleHtml(r) : ""}</td></tr>`;
 }
+// shop names in Latin letters; anything not listed shows its web address
+const NAMES = [[/fleamarket|フリマ/i, "Yahoo Flea Market"], [/mercari|メルカリ/i, "Mercari"], [/yahoo|ヤフオク/i, "Yahoo Japan"], [/suruga|駿河屋/i, "Suruga-ya"], [/fril|rakuma|ラクマ/i, "Rakuma"], [/lashinbang|らしんばん/i, "Lashinbang"], [/mandarake|まんだらけ/i, "Mandarake"], [/hardoff|netmall|ハードオフ|オフモール/i, "Hard Off"], [/bookoff|ブックオフ/i, "Book Off"], [/aucfree|オークフリー/i, "Aucfree"], [/amiami|あみあみ/i, "AmiAmi"], [/animate|アニメイト/i, "Animate"], [/amazon/i, "Amazon"], [/ebay/i, "eBay"], [/toranoana|とらのあな/i, "Toranoana"], [/melonbooks/i, "Melonbooks"]];
+const siteName = (m) => { const s = `${m.site} ${m.link}`; for (const [re, n] of NAMES) if (re.test(s)) return n; if (!/[^\x00-\x7f]/.test(m.site) && m.site) return m.site; try { return new URL(m.link).hostname.replace(/^www\./, ""); } catch { return m.site; } };
 const SRC = { mercari: "Mercari", yahoo: "Yahoo Japan" };
 const li = (i) => `<a class="li" href="${web(i.url)}" target="_blank" rel="noreferrer noopener">${i.thumb ? `<img src="${web(i.thumb)}" loading="lazy" alt="">` : `<div class="ph"></div>`}<div class="t"><span>${esc(i.name)}</span><small>${SRC[i.src]}</small></div><div class="p">${yen(i.price)}<small>${thb(i.price)}</small></div></a>`;
 const sec = (title, sub, list) => list.length ? `<h2>${title} <small>${sub}</small></h2><div class="list">${list.slice(0, 12).map(li).join("")}</div>` : "";
 function itemHtml(row) {
   const r = row.r || { status: "none", list: [], lens: [], errs: [], title: "" }, L = r.list, q = r.query || r.title, byPrice = (a, b) => b.price - a.price;
-  const range = r.status === "real" && r.soldN > 1 ? `ราคากลางๆ ${yen(r.typical)}` : r.status === "est" && r.high > r.low ? `ช่วง ${yen(r.low)} ถึง ${yen(r.high)}` : "";
+  const range = r.high > r.low ? `ช่วง ${yen(r.low)} ถึง ${yen(r.high)} (${thb(r.low)} ถึง ${thb(r.high)})` : "";
   const lensList = [...r.lens].map((m, n) => ({ m, n })).sort((a, b) => siteRank(a.m) - siteRank(b.m) || a.n - b.n);
   return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ตาราง</button><b>ชิ้นที่ ${row.i + 1}</b></div>
-    <div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}<div class="sub green">ถูกสุดที่ยังขาย: ${r.sale ? `${r.saleSure ? "" : "≈"}${yen(r.sale.price)} (${thb(r.sale.price)})` : "ไม่มี"}</div></div></div>
+    <div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r, true) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}<div class="sub green">ถูกสุดที่ยังขาย: ${r.sale ? `${r.saleSure ? "" : "≈"}${yen(r.sale.price)} (${thb(r.sale.price)})` : "ไม่มี"}</div></div></div>
     <div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
     ${r.kinds ? `<div class="note ok">ลายเดียวกันมีขายหลายแบบ: ${Object.entries(r.kinds).map(([k, v]) => `${esc(k)} ${yen(v)}`).join(", ")}</div>` : ""}
     ${r.errs.map((e) => `<div class="note">${esc(e.message)}</div>`).join("")}
-    ${q ? `<div class="go"><a href="${web(mercari.page(q))}" target="_blank" rel="noreferrer noopener">ดูใน Mercari</a><a href="${web(yahoo.page(q))}" target="_blank" rel="noreferrer noopener">ดูใน Yahoo Japan</a><a href="${web(surugaPage(q))}" target="_blank" rel="noreferrer noopener">ดูใน駿河屋</a><a href="${web(mercari.page(q, false))}" target="_blank" rel="noreferrer noopener">Mercari ทั้งหมด</a></div>` : ""}
+    ${q ? `<div class="go"><a href="${web(mercari.page(q))}" target="_blank" rel="noreferrer noopener">ดูใน Mercari</a><a href="${web(yahoo.page(q))}" target="_blank" rel="noreferrer noopener">ดูใน Yahoo Japan</a><a href="${web(surugaPage(q))}" target="_blank" rel="noreferrer noopener">ดูใน Suruga-ya</a><a href="${web(mercari.page(q, false))}" target="_blank" rel="noreferrer noopener">Mercari ทั้งหมด</a></div>` : ""}
     ${sec("ขายได้จริง", "รูปตรงกับของชิ้นนี้", L.filter((i) => i.sure && i.sold).sort(byPrice))}
     ${sec("ยังขายอยู่", "รูปตรงกับของชิ้นนี้", L.filter((i) => i.sure && !i.sold).sort((a, b) => a.price - b.price))}
     ${sec("ขายเป็นชุดหรือแบบอื่น", "มีของชิ้นนี้อยู่ในรูป", L.filter((i) => !i.sure && i.pts >= 8).sort(byPrice))}
-    ${lensList.length ? `<h2>Google Lens เจอที่เว็บเหล่านี้ <small>${lensList.length} แห่ง</small></h2><div class="list">${lensList.map(({ m }) => `<a class="li" href="${web(m.link)}" target="_blank" rel="noreferrer noopener">${m.thumb ? `<img src="${web(m.thumb)}" loading="lazy" alt="">` : `<div class="ph"></div>`}<div class="t"><span>${esc(m.title)}</span><small>${esc(m.site)}</small></div><div class="p">${isYen(m) ? `${yen(m.price)}<small>${thb(m.price)}</small>` : m.priceText ? esc(m.priceText.replace("*", "")) : ""}</div></a>`).join("")}</div>` : ""}
+    ${lensList.length ? `<h2>Google Lens เจอที่เว็บเหล่านี้ <small>${lensList.length} แห่ง</small></h2><div class="list">${lensList.map(({ m }) => `<a class="li" href="${web(m.link)}" target="_blank" rel="noreferrer noopener">${m.thumb ? `<img src="${web(m.thumb)}" loading="lazy" alt="">` : `<div class="ph"></div>`}<div class="t"><span>${esc(m.title)}</span><small>${esc(siteName(m))}</small></div><div class="p">${isYen(m) ? `${yen(m.price)}<small>${thb(m.price)}</small>` : m.priceText ? esc(m.priceText.replace("*", "")) : ""}</div></a>`).join("")}</div>` : ""}
     ${sec("ชื่อคล้ายกัน ขายแล้ว", "รูปไม่ตรง ใช้ดูคร่าวๆ", L.filter((i) => !i.sure && !(i.pts >= 8) && i.sold))}
     ${row.done && img ? `<details><summary>แก้คำค้นเอง (ไม่จำเป็น ไม่เสียโควตา)</summary><input class="field" id="q" value="${esc(q)}"><button class="icon" data-a="again" style="width:100%">ค้นใหม่ด้วยคำนี้</button></details>` : `<div style="height:40px"></div>`}</div>`;
 }

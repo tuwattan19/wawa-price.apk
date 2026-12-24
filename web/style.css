@@ -67,3 +67,4 @@ h2 { font-size:18px; margin:18px 12px 6px; } h2 small { color:var(--mute); font-
 details { margin:14px 12px 30px; } summary { min-height:48px; line-height:48px; color:var(--mute); font-size:16px; }
 .field { width:100%; min-height:56px; border:2px solid var(--line); border-radius:12px; padding:8px 12px; background:#fff; font-size:18px; margin:4px 0 12px; }
 .set { padding:8px 14px 40px; } .set label { font-weight:700; display:block; margin-top:10px; } .set small { color:var(--mute); font-size:15px; display:block; }
+.rare { color:var(--red); font-weight:600; }

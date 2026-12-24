@@ -67,32 +67,39 @@ export function queries(kw) {
   return [...new Set(out.filter(Boolean))];
 }
 
+const RESERVED = /^[^\s]{0,14}様(?=[\s\u3000]|$)/; // "for buyer X": a price agreed with one person, often for several things
 export function verdict(items, kw, matches) {
   const words = kw?.words || [], same = items.filter(isSame).sort((a, b) => b.pts - a.pts);
   const one = (i) => !isLot(i.name) && !isDeal(i.name);
   // the same artwork is often sold as a card, a tapestry and a badge: keep the kind of goods most sources name
-  const type = itemType([...matches.slice(0, 12).map((m) => m.title), ...same.slice(0, 6).map((i) => i.name)]);
+  const type = itemType([...matches.slice(0, 12).map((m) => m.title), ...same.slice(0, 6).map((i) => i.name)]) || typeOf(kw?.title);
   const kind = (i) => { const t = typeOf(i.name); return !type || !t || t === type; };
   const single = same.filter((i) => one(i) && alone(i)); let ok = single.filter(kind); if (!ok.length) ok = single;
-  const small = items.filter((i) => i.sold && one(i) && kind(i) && ((isSame(i) && !alone(i)) || (maybe(i) && alone(i)))); // right item but maybe a set photo, or a sister item
+  const small = items.filter((i) => i.sold && one(i) && !RESERVED.test(i.name) && kind(i) && ((isSame(i) && !alone(i)) || (maybe(i) && alone(i)))); // right item but maybe a set photo, or a sister item
   // words only: take listings carrying every word; loosen to 3 of 4 words only when there are almost none
-  const near = items.filter((i) => !isSame(i) && !(i.pts >= 8) && one(i) && kind(i) && words.length > 1).map((i) => ({ i, t: textMatch(i.name, words) })), full = near.filter((x) => x.t === 1);
+  const near = items.filter((i) => !isSame(i) && !(i.pts >= 8) && one(i) && !RESERVED.test(i.name) && kind(i) && words.length > 1).map((i) => ({ i, t: textMatch(i.name, words) })), full = near.filter((x) => x.t === 1);
   let text = (full.filter((x) => x.i.sold).length >= 3 ? full : near.filter((x) => x.t >= (words.length > 3 ? 0.75 : 1))).map((x) => x.i);
+  // one or two similar listings can be ten times off: lean on the wider group (same series or character) instead
+  if (text.filter((i) => i.sold).length < 3) { const wide = near.filter((x) => x.t >= 0.5).map((x) => x.i); if (wide.filter((i) => i.sold).length >= 3) text = wide; }
   if (type) { const t = text.filter((i) => typeOf(i.name) === type); if (t.filter((i) => i.sold).length >= 3) text = t; }
+  // a similar title is no proof: drop spare parts, stickers and complete collections priced far from the usual level
+  const level = (l, usual) => l.filter((i) => i.price >= usual * 0.3 && i.price <= usual * 4); const every = text; text = level(text, median(text.filter((i) => i.sold)) || median(text));
   const max = (l) => l.reduce((a, b) => (!a || b.price > a.price ? b : a), null), min = (l) => l.reduce((a, b) => (!a || b.price < a.price ? b : a), null);
   const sold = ok.filter((i) => i.sold), sale = ok.filter((i) => !i.sold), tSold = text.filter((i) => i.sold), tSale = text.filter((i) => !i.sold);
   // same picture sold as different goods at different prices: say so instead of picking one with confidence
   const kinds = {}; for (const i of single.filter((i) => i.sold)) { const t = typeOf(i.name); if (t) kinds[t] = Math.max(kinds[t] || 0, i.price); }
   const kv = Object.values(kinds), mixed = kv.length > 1 && Math.max(...kv) > 1.5 * Math.min(...kv);
   const mark = (l, sure) => l.map((i) => ({ ...i, sure }));
-  const out = { type, list: [...mark(ok, true), ...mark([...same.filter((i) => !ok.includes(i)), ...small.filter((i) => !same.includes(i))], false), ...mark(text.sort((a, b) => b.price - a.price).slice(0, 30), false)], sale: min(sale) || (ok.length ? null : min(tSale)), kinds: mixed ? kinds : null, saleSure: sale.length > 0, sold: null, soldN: 0, typical: null, price: null, status: "none" };
-  if (sold.length) Object.assign(out, { status: mixed ? "est" : "real", from: "photo", sold: max(sold), price: max(sold).price, soldN: sold.length, typical: median(sold) });
+  const out = { type, list: [...mark(ok, true), ...mark([...same.filter((i) => !ok.includes(i)), ...small.filter((i) => !same.includes(i))], false), ...mark([...every].sort((a, b) => b.price - a.price).slice(0, 30), false)], sale: min(sale) || (ok.length ? null : min(tSale)), kinds: mixed ? kinds : null, saleSure: sale.length > 0, sold: null, soldN: 0, typical: null, price: null, status: "none" };
+  if (sold.length) Object.assign(out, { status: mixed ? "est" : "real", from: "photo", sold: max(sold), price: median(sold), soldN: sold.length, typical: median(sold), low: min(sold).price, high: max(sold).price });
   else if (small.length) Object.assign(out, { status: "est", from: "photo", price: median(small), soldN: small.length, typical: median(small), low: min(small).price, high: max(small).price });
   else if (tSold.length) Object.assign(out, { status: "est", from: "listing", price: median(tSold), soldN: tSold.length, typical: median(tSold), low: min(tSold).price, high: max(tSold).price });
   else {
-    const shop = matches.filter((m) => isYen(m) && siteRank(m) < 5).slice(0, 8);
+    let shop = matches.filter((m) => isYen(m) && siteRank(m) < 5).slice(0, 8); shop = level(shop, median(shop));
     if (shop.length) Object.assign(out, { status: "est", from: "site", price: median(shop), soldN: shop.length, typical: median(shop), low: min(shop).price, high: max(shop).price });
   }
+  // same words, far dearer copy: this may be the rare one, and only the owner's eyes can tell
+  const top = max(every.filter((i) => i.sold)); if (out.status === "est" && out.from === "listing" && top && top.price >= 5000 && top.price > out.high) out.rare = top.price;
   // name to show: a listing title proven by its picture, else the best picture-search title
   out.title = ok[0]?.name || kw?.title || same[0]?.name || "";
   return out;
