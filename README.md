@@ -1,6 +1,34 @@
-# Wawa เช็กราคา Mercari
+# Wawa เช็กราคา
 
-แอป Android สำหรับ WawaShop: ถ่ายรูปของหลายชิ้น แยกชิ้น ค้นด้วยภาพ แล้วดูราคาขายแล้วสูงสุด / ถูกสุดที่ยังขายอยู่บน Mercari JP
+แอป Android: ถ่ายรูปของหลายชิ้นในรูปเดียว แอปตีกรอบให้ทีละชิ้น ค้นทุกชิ้นพร้อมกันด้วยรูป แล้วแสดงตารางราคาที่ขายได้ในญี่ปุ่น
 
-- โหลดแอป (ชื่อไฟล์เดิมเสมอ ติดตั้งทับได้): https://github.com/tuwattan19/wawa-price.apk/releases/latest/download/wawa-price.apk
-- หน้าเว็บของแอป (แอปโหลดจากที่นี่ แก้โค้ดแล้วไม่ต้องลง APK ใหม่): https://tuwattan19.github.io/wawa-price.apk/
+**ดาวน์โหลด (ไฟล์ล่าสุดเสมอ):** https://github.com/tuwattan19/wawa-price.apk/releases/latest/download/wawa-price.apk
+
+ต้องมี SerpApi key ของตัวเอง (ฟรี 250 ชิ้นต่อเดือน) ใส่ครั้งเดียวในหน้าตั้งค่า key เก็บไว้ในเครื่องเท่านั้น
+
+## How it works
+
+| File in `web/` | Job |
+|---|---|
+| `boot.js` | Starts the app from the bundled files, or from a newer checked copy fetched from GitHub Pages |
+| `worker.js`, `vendor/seg.onnx` | Finds the items in the photo, on the phone |
+| `feat.js` | Compares two pictures (is this listing the same item?) |
+| `sources.js` | Mercari, Yahoo! Auctions / Flea Market, Google Lens through SerpApi. **A site changed? Fix it here only** |
+| `match.js`, `engine.js` | Titles to search words, choosing the price to show |
+| `app.js`, `style.css` | Screens |
+
+## Updating
+
+Push to `main`. GitHub Actions builds and signs the APK (release `latest`) and publishes `web/` to GitHub Pages.
+Phones that already have the app fetch the new `web/` files by themselves the next time they open it, so a fix inside
+`web/` needs no reinstall. Files are checked against `version.json`; a copy that fails to start is dropped and the
+bundled one is used. Only changes under `android/`, `capacitor.config.json` or `web/vendor/` need a new APK.
+
+`emu-test` branch: pushing there runs the APK on Android 14, 15 and 16 emulators (`test/emulator.mjs`).
+
+## Credits and licence
+
+Item detection uses [FastSAM](https://github.com/CASIA-IVA-Lab/FastSAM) (FastSAM-s, distributed with
+[Ultralytics](https://github.com/ultralytics/ultralytics), AGPL-3.0), run with
+[ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT). Because of the model, this project is
+offered under AGPL-3.0: https://www.gnu.org/licenses/agpl-3.0.html
