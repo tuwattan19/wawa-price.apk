@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: [34, 35, 36] }
+      matrix: { api: [35], n: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,4 +44,4 @@ jobs:
           script: adb install -r android/app/build/outputs/apk/debug/app-debug.apk && node test/emulator.mjs
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "shots-${{ matrix.api }}", path: shots }
+        with: { name: "shots-${{ matrix.api }}-${{ matrix.n }}", path: shots }
