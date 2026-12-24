@@ -2,7 +2,12 @@
   "appId": "com.wawashop.pricecheck",
   "appName": "Wawa เช็กราคา",
   "webDir": "web",
-  "server": { "url": "https://tuwattan19.github.io/wawa-price.apk/", "cleartext": false },
-  "plugins": { "CapacitorHttp": { "enabled": true } },
-  "android": { "allowMixedContent": false }
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "android": {
+    "allowMixedContent": false
+  }
 }
