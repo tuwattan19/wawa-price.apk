@@ -1,0 +1,91 @@
+// "Is this listing photo the same print/object as my crop?" Plain-JS SIFT-style matching, no library.
+// features(gray, w, h) -> {n, xy, d}; compare(a, b) -> {n: points that agree on one shift+turn+zoom,
+// cover: share of the crop those points spread over, area: share of the listing photo the item fills}.
+const S = 3, SIG = 1.6, DESC = 128;
+
+function blur(src, w, h, sigma) {
+  const r = Math.max(1, Math.ceil(sigma * 2.5)), k = new Float32Array(r * 2 + 1); let s = 0;
+  for (let i = -r; i <= r; i++) s += k[i + r] = Math.exp(-i * i / (2 * sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= s;
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) { const o = y * w; for (let x = 0; x < w; x++) { let v = 0; if (x >= r && x < w - r) for (let i = -r; i <= r; i++) v += k[i + r] * src[o + x + i]; else for (let i = -r; i <= r; i++) v += k[i + r] * src[o + Math.min(w - 1, Math.max(0, x + i))]; tmp[o + x] = v; } }
+  for (let i = -r; i <= r; i++) { const c = k[i + r]; for (let y = 0; y < h; y++) { const o = y * w, q = Math.min(h - 1, Math.max(0, y + i)) * w; for (let x = 0; x < w; x++) out[o + x] += c * tmp[q + x]; } }
+  return out;
+}
+
+export function features(gray, w, h, max = 450) {
+  const W0 = w, H0 = h, xy = [], ds = [], found = []; let base = blur(gray, w, h, 1.2), scale = 1;
+  const kf = 2 ** (1 / S), inc = []; for (let i = 1; i < S + 3; i++) inc.push(SIG * kf ** (i - 1) * Math.sqrt(kf * kf - 1));
+  for (let oct = 0; Math.min(w, h) >= 24 && oct < 5; oct++) {
+    const g = [base]; for (const s of inc) g.push(blur(g[g.length - 1], w, h, s));
+    const D = []; for (let i = 0; i < g.length - 1; i++) { const a = g[i], b = g[i + 1], d = new Float32Array(w * h); for (let p = 0; p < d.length; p++) d[p] = b[p] - a[p]; D.push(d); }
+    for (let l = 1; l <= S; l++) {
+      const d = D[l], up = D[l + 1], dn = D[l - 1];
+      for (let y = 8; y < h - 8; y++) for (let x = 8; x < w - 8; x++) {
+        const p = y * w + x, v = d[p], a = Math.abs(v); if (a < 0.9) continue;
+        let ok = true; const sg = v > 0 ? 1 : -1;
+        for (let dy = -1; ok && dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const q = p + dy * w + dx; if (sg * up[q] >= a || sg * dn[q] >= a || (q !== p && sg * d[q] >= a)) { ok = false; break; } }
+        if (!ok) continue;
+        const xx = d[p + 1] + d[p - 1] - 2 * v, yy = d[p + w] + d[p - w] - 2 * v, xyv = (d[p + w + 1] - d[p + w - 1] - d[p - w + 1] + d[p - w - 1]) / 4, det = xx * yy - xyv * xyv, tr = xx + yy;
+        if (det <= 0 || tr * tr / det > 12.1) continue; // on a straight edge, not a corner
+        found.push({ x, y, l, a, g: g[l], w, h, scale });
+      }
+    }
+    const nw = w >> 1, nh = h >> 1, nx = new Float32Array(nw * nh), src = g[S]; for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) nx[y * nw + x] = src[y * 2 * w + x * 2];
+    base = nx; w = nw; h = nh; scale *= 2;
+  }
+  found.sort((p, q) => q.a - p.a); if (found.length > max) found.length = max;
+  const hist = new Float32Array(36), v = new Float32Array(DESC);
+  for (const f of found) {
+    const { g, w, h, x, y } = f, sig = SIG * kf ** f.l;
+    hist.fill(0); const R = Math.round(4.5 * sig);
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const X = x + dx, Y = y + dy; if (X < 1 || Y < 1 || X >= w - 1 || Y >= h - 1) continue; const p = Y * w + X, gx = g[p + 1] - g[p - 1], gy = g[p + w] - g[p - w];
+      hist[(Math.round((Math.atan2(gy, gx) / Math.PI + 1) * 18)) % 36] += Math.sqrt(gx * gx + gy * gy) * Math.exp(-(dx * dx + dy * dy) / (4.5 * sig * sig));
+    }
+    const sm = hist.map((_, i) => (hist[(i + 35) % 36] + 2 * hist[i] + hist[(i + 1) % 36]) / 4), top = Math.max(...sm);
+    let dirs = 0;
+    for (let i = 0; i < 36 && dirs < 2; i++) {
+      if (sm[i] < 0.8 * top || sm[i] < sm[(i + 35) % 36] || sm[i] <= sm[(i + 1) % 36]) continue; dirs++;
+      const ang = (i / 18 - 1) * Math.PI, c = Math.cos(ang), s = Math.sin(ang), cell = 3 * sig, rad = Math.round(cell * 2.5 * Math.SQRT2);
+      v.fill(0);
+      for (let dy = -rad; dy <= rad; dy += 2) for (let dx = -rad; dx <= rad; dx += 2) { // every second pixel: a quarter of the work, same matches
+        const u = (c * dx + s * dy) / cell + 1.5, t = (-s * dx + c * dy) / cell + 1.5; if (u <= -1 || t <= -1 || u >= 4 || t >= 4) continue;
+        const X = x + dx, Y = y + dy; if (X < 1 || Y < 1 || X >= w - 1 || Y >= h - 1) continue; const p = Y * w + X, gx = g[p + 1] - g[p - 1], gy = g[p + w] - g[p - w];
+        const mag = Math.sqrt(gx * gx + gy * gy) * Math.exp(-((u - 1.5) ** 2 + (t - 1.5) ** 2) / 8); let o = (Math.atan2(gy, gx) - ang) * 4 / Math.PI; o = ((o % 8) + 8) % 8;
+        const u0 = Math.floor(u), t0 = Math.floor(t), o0 = Math.floor(o), fu = u - u0, ft = t - t0, fo = o - o0;
+        for (let a = 0; a < 2; a++) { const T = t0 + a; if (T < 0 || T > 3) continue; const wt = mag * (a ? ft : 1 - ft); for (let b = 0; b < 2; b++) { const U = u0 + b; if (U < 0 || U > 3) continue; const wu = wt * (b ? fu : 1 - fu), k = (T * 4 + U) * 8; v[k + (o0 & 7)] += wu * (1 - fo); v[k + ((o0 + 1) & 7)] += wu * fo; } }
+      }
+      let n = 0; for (const e of v) n += e * e; n = Math.sqrt(n) || 1; let m = 0; for (let j = 0; j < DESC; j++) { v[j] = Math.min(0.2, v[j] / n); m += v[j] * v[j]; } m = Math.sqrt(m) || 1;
+      const out = new Float32Array(DESC); for (let j = 0; j < DESC; j++) out[j] = v[j] / m; ds.push(out); xy.push(x * f.scale, y * f.scale);
+    }
+  }
+  const d = new Float32Array(ds.length * DESC); ds.forEach((e, i) => d.set(e, i * DESC));
+  return { w: W0, h: H0, n: ds.length, xy: Float32Array.from(xy), d };
+}
+
+export const inliers = (a, b) => compare(a, b).n;
+export function compare(a, b) {
+  const none = { n: 0, cover: 0, area: 0 }; if (a.n < 6 || b.n < 6) return none;
+  const m = [];
+  for (let i = 0; i < a.n; i++) {
+    let b1 = -1, b2 = -1, j1 = 0; const o = i * DESC;
+    for (let j = 0; j < b.n; j++) { const q = j * DESC; let s = 0; for (let k = 0; k < DESC; k += 4) s += a.d[o + k] * b.d[q + k] + a.d[o + k + 1] * b.d[q + k + 1] + a.d[o + k + 2] * b.d[q + k + 2] + a.d[o + k + 3] * b.d[q + k + 3]; if (s > b1) { b2 = b1; b1 = s; j1 = j; } else if (s > b2) b2 = s; }
+    if (2 - 2 * b1 < 0.64 * (2 - 2 * b2)) m.push([a.xy[2 * i], a.xy[2 * i + 1], b.xy[2 * j1], b.xy[2 * j1 + 1]]);
+  }
+  if (m.length < 5) return none;
+  // every pair of matches proposes one similarity transform; keep the one most distinct points agree with
+  let best = 0, bz = 0, bs = []; const N = m.length, tries = Math.min(1500, N * (N - 1) / 2); let r = 7;
+  const rnd = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let t = 0; t < tries; t++) {
+    const p = m[Math.floor(rnd() * N) % N], q = m[Math.floor(rnd() * N) % N], dx = q[0] - p[0], dy = q[1] - p[1], ex = q[2] - p[2], ey = q[3] - p[3], L = dx * dx + dy * dy; if (L < 100) continue;
+    const A = (ex * dx + ey * dy) / L, B = (ey * dx - ex * dy) / L, z = Math.sqrt(A * A + B * B); if (z < 0.15 || z > 4) continue;
+    const tx = p[2] - A * p[0] + B * p[1], ty = p[3] - B * p[0] - A * p[1]; const seen = new Set(), pts = [];
+    for (const e of m) if ((A * e[0] - B * e[1] + tx - e[2]) ** 2 + (B * e[0] + A * e[1] + ty - e[3]) ** 2 < 25) { const k = (Math.round(e[0]) << 12) | Math.round(e[1]); if (!seen.has(k)) { seen.add(k); pts.push(e); } }
+    if (pts.length > best) { best = pts.length; bz = z; bs = pts; }
+  }
+  // 4 x 4 grid over the crop: cells with agreeing points / cells that have any points
+  const cell = (x, y) => Math.min(3, Math.floor((x / a.w) * 4)) * 4 + Math.min(3, Math.floor((y / a.h) * 4)), any = new Map(); for (let i = 0; i < a.n; i++) { const c = cell(a.xy[2 * i], a.xy[2 * i + 1]); any.set(c, (any.get(c) || 0) + 1); }
+  const hit = new Set(bs.map((e) => cell(e[0], e[1]))), full = [...any].filter(([, k]) => k >= 3).length || 1;
+  return { n: best, cover: Math.min(1, hit.size / full), area: Math.min(1, (bz * bz * a.w * a.h) / (b.w * b.h)) };
+}
