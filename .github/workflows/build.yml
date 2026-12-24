@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
+        with: { distribution: temurin, java-version: 21, cache: gradle }
       - run: npm ci
       - run: node tools/stamp.mjs ${{ github.run_number }}
       - run: npx cap sync android
@@ -33,7 +33,7 @@ jobs:
           KEY_ALIAS: wawa
           VERSION_CODE: ${{ github.run_number }}
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon -q
+        run: chmod +x gradlew; for i in 1 2 3 4; do ./gradlew assembleRelease --no-daemon -q && exit 0; sleep $((i*45)); done; exit 1
       - name: Publish as release "latest" (same file name every time)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
