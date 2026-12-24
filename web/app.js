@@ -10,7 +10,7 @@ const store = (k, d) => localStorage.getItem(k) ?? d;
 const S = { get key() { return store("serpKey", ""); }, get rate() { return Number(store("rate", 0.23)) || 0.23; }, get hot() { return Number(store("hot", 3000)) || 3000; } };
 const yen = (n) => `¥${Math.round(n).toLocaleString("en-US")}`, thb = (n) => `฿${Math.round(n * S.rate).toLocaleString("en-US")}`;
 
-let env, root, img = null, boxes = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, note = "", detecting = false;
+let env, root, img = null, boxes = [], spare = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, note = "", detecting = false;
 
 // ---------- background workers: one finds items, the others compare pictures
 function pool(n) {
@@ -30,7 +30,7 @@ const crop = (b, side, q = 0.88) => new Promise((ok, no) => {
 const dataUrl = (blob) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
 
 async function openPhoto(file) {
-  if (!file) return; const me = ++scanId; note = ""; sel = -1; boxes = []; rows = [];
+  if (!file) return; const me = ++scanId; note = ""; sel = -1; boxes = []; spare = []; rows = [];
   try {
     // shrink once: phone photos are 12+ megapixels, and 2000 px keeps every item sharp enough for Lens
     const full = await createImageBitmap(file, { imageOrientation: "from-image" }), s = Math.min(1, 2000 / Math.max(full.width, full.height)), c = document.createElement("canvas");
@@ -41,7 +41,7 @@ async function openPhoto(file) {
   try {
     const bmp = await createImageBitmap(img), found = await Promise.race([workers().all[0].call("detect", { bmp }, [bmp]), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 60000))]);
     if (me !== scanId) return; const mine = boxes; // boxes drawn by hand while waiting stay
-    boxes = [...found.map(([a, b, c2, d]) => ({ x: a * img.width, y: b * img.height, w: (c2 - a) * img.width, h: (d - b) * img.height })), ...mine];
+    const px = ([a, b, c2, d]) => ({ x: a * img.width, y: b * img.height, w: (c2 - a) * img.width, h: (d - b) * img.height }); boxes = [...found.items.map(px), ...mine]; spare = found.spare.map(px);
     if (!boxes.length) note = "ไม่เห็นสิ่งของชัดๆ ลากนิ้วบนรูปเพื่อตีกรอบเอง";
   } catch (e) { if (me !== scanId) return; note = `หากรอบเองไม่สำเร็จ ลากนิ้วบนรูปเพื่อตีกรอบ (BOX ${String(e.message).slice(0, 40)})`; }
   detecting = false; if (screen === "photo") draw();
@@ -94,8 +94,8 @@ const VIEW = {
   photo: () => {
     const k = fit(innerWidth - 12, innerHeight - 330), n = boxes.length;
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>${detecting ? "กำลังหาชิ้นของ…" : `เจอ ${n} ชิ้น`}</b></div>${note ? `<div class="note">${esc(note)}</div>` : ""}
-    <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${boxHtml(boxes, k, true)}</div></div>
-    <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
+    <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
+    <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ แตะเส้นประเพื่อเพิ่มชิ้นนั้น" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
     <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>
     <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตา ${n || 1} จากที่เหลือ ${quota.left}</div>` : ""}</div></div>`;
   },
@@ -165,7 +165,7 @@ function gestures() {
   const place = () => { const el = root.querySelector(`#edit .box[data-i="${g.i}"]`), b = boxes[g.i], k = g.k; if (el) Object.assign(el.style, { left: b.x * k + "px", top: b.y * k + "px", width: b.w * k + "px", height: b.h * k + "px" }); };
   root.addEventListener("pointerdown", (e) => {
     const ed = e.target.closest("#edit"); if (!ed || g || !img) return; const p = at(e), el = e.target.closest(".box"), i = el ? Number(el.dataset.i) : -1;
-    g = { id: e.pointerId, p, k: p.k, moved: false, i, h: e.target.dataset.h || "", act: i < 0 ? "new" : e.target.dataset.h ? "size" : i === sel ? "move" : "tap", o: i >= 0 ? { ...boxes[i] } : null };
+    g = { id: e.pointerId, p, k: p.k, moved: false, i, h: e.target.dataset.h || "", ghost: e.target.dataset.g, act: i < 0 ? "new" : e.target.dataset.h ? "size" : i === sel ? "move" : "tap", o: i >= 0 ? { ...boxes[i] } : null };
     held = true; try { ed.setPointerCapture(e.pointerId); } catch { /* finger already lifted */ }
   });
   root.addEventListener("pointermove", (e) => {
@@ -180,7 +180,8 @@ function gestures() {
   const mark = () => root.querySelectorAll("#edit .box").forEach((b, n) => b.classList.toggle("sel", n === sel));
   const end = (e) => {
     if (!g || e.pointerId !== g.id) return; const d = g; g = null; held = false;
-    if (!d.moved) sel = d.i >= 0 && d.i !== sel ? d.i : d.h ? sel : -1;
+    if (!d.moved && d.ghost !== undefined) { boxes.push(spare.splice(Number(d.ghost), 1)[0]); sel = -1; }
+    else if (!d.moved) sel = d.i >= 0 && d.i !== sel ? d.i : d.h ? sel : -1;
     else if (d.act === "new" && (boxes[d.i].w * d.k < 24 || boxes[d.i].h * d.k < 24)) { boxes.splice(d.i, 1); sel = -1; }
     else note = ""; draw();
   };

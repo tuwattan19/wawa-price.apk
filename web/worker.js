@@ -46,18 +46,23 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
   L = L.filter((b) => !group(b)).filter((b) => !bad.some((k) => inter(b, k) / ar(b) > 0.7)).sort((p, q) => ar(q) - ar(p));
   const top = []; for (const b of L) if (top.every((k) => inter(b, k) / ar(b) <= 0.7)) top.push(b);
   const big = top.length ? ar(top[0]) : 0; // crumbs beside real items are noise, small items in a pile are not
-  const out = top.filter((b) => ar(b) > (top.length > 8 ? 0.06 : 0.1) * big).map((b) => { const p = 0.02 * Math.max(b[2] - b[0], b[3] - b[1]); return [Math.max(0, b[0] - p), Math.max(0, b[1] - p), Math.min(1, b[2] + p), Math.min(1, b[3] + p), b[4]]; });
+  let keep = top.filter((b) => ar(b) > (top.length > 8 ? 0.06 : 0.1) * big), spare = [];
+  if (keep.length > 6) { // a cluttered scene: things cut off by the photo's edge and thin strips are background, offered but not selected
+    const cut = (b) => (b[0] < 0.005 || b[1] < 0.005 || b[2] > 0.995 || b[3] > 0.995) && b[4] < 0.9, thin = (b) => { const r = ((b[2] - b[0]) * W) / ((b[3] - b[1]) * H); return r > 3.8 || r < 1 / 3.8; };
+    spare = keep.filter((b) => cut(b) || thin(b)); keep = keep.filter((b) => !spare.includes(b)); if (!keep.length) { keep = spare; spare = []; }
+  }
+  const pad = (l) => l.map((b) => { const p = 0.02 * Math.max(b[2] - b[0], b[3] - b[1]); return [Math.max(0, b[0] - p), Math.max(0, b[1] - p), Math.min(1, b[2] + p), Math.min(1, b[3] + p), b[4]]; }), out = pad(keep);
   // reading order: rows top to bottom, then left to right
   const rh = out.reduce((s, b) => s + b[3] - b[1], 0) / (out.length || 1); out.sort((a, b) => a[1] + a[3] - b[1] - b[3]);
   const rows = []; for (const b of out) { const c = (b[1] + b[3]) / 2, r = rows[rows.length - 1]; if (r && c - r.c < rh * 0.5) { r.b.push(b); } else rows.push({ c, b: [b] }); }
-  return rows.flatMap((r) => r.b.sort((a, b) => a[0] - b[0]));
+  return { items: rows.flatMap((r) => r.b.sort((a, b) => a[0] - b[0])), spare: pad(spare) };
 }
 
 // ---------- compare pictures
-async function feat(blob) {
-  const bmp = await createImageBitmap(blob), s = 320 / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s), d = pixels(bmp, w, h), g = new Float32Array(w * h);
+async function feat(bmp, side) {
+  const s = side / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s), d = pixels(bmp, w, h), g = new Float32Array(w * h);
   for (let i = 0; i < g.length; i++) g[i] = d[4 * i] * 0.299 + d[4 * i + 1] * 0.587 + d[4 * i + 2] * 0.114;
-  bmp.close(); return features(g, w, h);
+  return features(g, w, h);
 }
 const refs = new Map();
 const ops = {
@@ -67,8 +72,9 @@ const ops = {
     await model(); const all = [...(await run(bmp, 384)), ...(await run(bmp, 640))];
     const s = 500 / Math.max(bmp.width, bmp.height), W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), px = pixels(bmp, W, H); bmp.close(); return choose(all, W, H, px);
   },
-  async ref({ key, blob }) { refs.set(key, await feat(blob)); },
-  async same({ key, blob }) { const r = refs.get(key); return r ? compare(r, await feat(blob)) : null; },
+  async ref({ key, blob }) { const bmp = await createImageBitmap(blob); refs.set(key, await feat(bmp, 320)); bmp.close(); },
+  // quick look first; only a promising photo gets the full-size look that decides
+  async same({ key, blob }) { const r = refs.get(key); if (!r) return null; const bmp = await createImageBitmap(blob); let c = compare(r, await feat(bmp, 240)); if (c.n >= 5) c = compare(r, await feat(bmp, 320)); bmp.close(); return c; },
   async drop({ key }) { refs.delete(key); },
 };
 if (typeof WorkerGlobalScope !== "undefined") onmessage = async (e) => { try { postMessage({ id: e.data.id, ok: await ops[e.data.op](e.data) }); } catch (err) { postMessage({ id: e.data.id, err: String(err?.message || err) }); } };
