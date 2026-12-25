@@ -229,13 +229,13 @@ const LEAN = { high: "มีแววแพง ดูเอง", mid: "ก้ำ
 /** Why the app will not call it dear or cheap: [a few words for the table, a sentence for the item's own page]. */
 const CHECK = { once: ["ขายได้แค่ครั้งเดียว", "เจอว่าขายได้แค่ครั้งเดียว ยังยืนยันราคาไม่ได้"], offer: ["มีแต่คนตั้งขาย", "มีคนตั้งขายราคานี้ แต่ยังไม่พบว่าขายได้จริง"], cheaper: ["ตอนนี้มีถูกกว่า", "เคยขายได้แพง แต่ตอนนี้มีคนขายถูกกว่ามาก"], mixed: ["มีทั้งถูกและแพง", "แต่ละครั้งขายได้ทั้งถูกและแพง"], parcel: ["ขายเป็นชุดได้แพง", "ขายเดี่ยวถูก แต่ชุดที่มีชิ้นนี้ขายได้แพง"], lack: ["ข้อมูลยังไม่ครบ", "บางเว็บยังไม่ตอบ ราคานี้จึงยังไม่ครบ กดลองใหม่ได้ที่หน้าตาราง"], kinds: ["", "ลายเดียวกันมีขายหลายแบบ ราคาต่างกันมาก"], lines: ["", "ต้องเลือกก่อนว่าเป็นรุ่นไหน ราคาต่างกันมาก"] };
 /** Dear things first, then those the app cannot vouch for, then the ordinary ones. Another sort order shows one plain list. */
-const GROUP = [["high", () => `น่าจะแพง <small>${yen(S.hot)} ขึ้นไป (${thb(S.hot)})</small>`], ["check", () => "ต้องดูเอง <small>ยังยืนยันไม่ได้ แตะดูต่อ</small>"], ["low", () => `น่าจะถูก ข้ามได้ <small>ต่ำกว่า ${yen(S.hot)}</small>`], ["wait", () => "กำลังค้น"]];
+const GROUP = [["high", () => `น่าจะแพง <small>${yen(S.hot)} ขึ้นไป (${thb(S.hot)})</small>`], ["alike", () => "มีแววแพงมาก <small>จากของชื่อคล้าย ยังไม่เจอรูปตรง</small>"], ["check", () => "ต้องดูเอง <small>ยังยืนยันไม่ได้ แตะดูต่อ</small>"], ["low", () => `น่าจะถูก ข้ามได้ <small>ต่ำกว่า ${yen(S.hot)}</small>`], ["wait", () => "กำลังค้น"]];
 function bodyHtml() {
   const l = sorted(); if (scanning && !sort.tap) return l.map((x) => rowHtml(x)).join(""); if (sort.by !== "price" || sort.dir > 0) return l.map((x) => rowHtml(x)).join("");
   return GROUP.map(([k, t]) => { const g = l.filter((x) => (x.done ? bucket(x.r, S.hot) : "wait") === k); return g.length ? `<tr class="group g-${k}"><td colspan="4">${t()} <b>${g.length}</b></td></tr>${g.map((x) => rowHtml(x, k === "low")).join("")}` : ""; }).join("");
 }
 function rowHtml(row, mini = false) {
-  const r = row.r, c = color(row.i), busy = row.done ? "" : `<div class="wait">${r?.price ? "กำลังหา ราคายังเปลี่ยนได้" : esc(row.state)}</div>`, j = row.done ? judge(r, S.hot) : null, chip = j && (scanning || (j.k === "check" && j.lean)) ? `<div class="chip k-${j.k}${j.k === "check" ? " l-" + j.lean : ""}">${j.k === "check" ? LEAN[j.lean] || "ต้องดูเอง" : { high: "น่าจะแพง", low: "น่าจะถูก" }[j.k]}</div>` : "";
+  const r = row.r, c = color(row.i), busy = row.done ? "" : `<div class="wait">${r?.price ? "กำลังหา ราคายังเปลี่ยนได้" : esc(row.state)}</div>`, j = row.done ? judge(r, S.hot) : null, chip = j && (scanning || j.k === "alike" || (j.k === "check" && j.lean)) ? `<div class="chip k-${j.k}${j.k === "check" ? " l-" + j.lean : ""}">${j.k === "check" ? LEAN[j.lean] || "ต้องดูเอง" : { high: "น่าจะแพง", alike: "จากของชื่อคล้าย", low: "น่าจะถูก" }[j.k]}</div>` : "";
   return `<tr class="item${row.done ? "" : " soft"}${r && row.done && bucket(r, S.hot) === "high" ? " hot" : ""}${mini ? " brief" : ""}" data-row="${row.i}" tabindex="0" aria-label="ชิ้นที่ ${row.i + 1}"><td><div class="pic" style="--c:${c}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}<i>${row.i + 1}</i></div></td>
     <td class="num">${chip}${r ? (r.status === "none" && !row.done ? "" : priceHtml(r)) : ""}${busy}</td><td class="num sale">${r && (row.done || r.sale) ? saleHtml(r) : ""}</td><td class="num">${r && row.done ? countHtml(r) : ""}</td></tr>`;
 }
@@ -253,7 +253,7 @@ function grid(id, title, list, count, n = 45) {
 }
 /** The three answers the owner sorts by: dear, not settled, cheap. */
 function kindHtml(r) {
-  const j = judge(r, S.hot), t = { high: ["น่าจะแพง", `ชิ้นเดียวกันที่เคยขายได้ ราคาสูงทุกครั้ง${onSale(r) ? " ที่ขายอยู่ตอนนี้ส่วนใหญ่ก็แพง" : ""}`], check: [`ต้องดูเอง${{ high: " มีแววแพง", mid: " ก้ำกึ่ง", low: " มีแววถูก" }[j.lean] || ""}`, CHECK[j.by]?.[1] || (j.by === "none" ? "ยังไม่มีราคาให้เทียบ" : "ยังไม่เจอประกาศที่รูปตรง ราคานี้มาจากของที่ใกล้เคียง")], low: ["น่าจะถูก ข้ามได้", r.status === "sale" ? "ตอนนี้มีคนขายของที่รูปตรงกันในราคานี้" : "ส่วนใหญ่ขายกันราคานี้"] }[j.k];
+  const j = judge(r, S.hot), t = { high: ["น่าจะแพง", `ชิ้นเดียวกันที่เคยขายได้ ราคาสูงทุกครั้ง${onSale(r) ? " ที่ขายอยู่ตอนนี้ส่วนใหญ่ก็แพง" : ""}`], alike: ["มีแววแพงมาก จากของชื่อคล้าย", "ของชื่อคล้ายกันขายได้แพงเกือบทั้งหมด และไม่มีใครขายอยู่ถูกกว่านั้น แต่ยังไม่เจอรูปที่ตรง เปิดเทียบรูปก่อนตัดสินใจ"], check: [`ต้องดูเอง${{ high: " มีแววแพง", mid: " ก้ำกึ่ง", low: " มีแววถูก" }[j.lean] || ""}`, CHECK[j.by]?.[1] || (j.by === "none" ? "ยังไม่มีราคาให้เทียบ" : "ยังไม่เจอประกาศที่รูปตรง ราคานี้มาจากของที่ใกล้เคียง")], low: ["น่าจะถูก ข้ามได้", r.status === "sale" ? "ตอนนี้มีคนขายของที่รูปตรงกันในราคานี้" : "ส่วนใหญ่ขายกันราคานี้"] }[j.k];
   return `<div class="kind k-${j.k}"><b>${t[0]}</b><span>${t[1]}</span></div>`;
 }
 function itemHtml(row) {

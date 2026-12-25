@@ -265,6 +265,7 @@ export function verdict(items, kw, matches) {
   // why this price turned up, for every price that does not come from the item's own picture
   const used = out.status === "real" ? sold : out.list.filter((i) => i.used), few = !used.length || used.filter((i) => textMatch(i.name, words) === 1).length < used.length / 2;
   out.why = { real: "same", sale: "same", none: "" }[out.status] ?? (out.from === "photo" ? (mixed ? "kinds" : out.recolor ? "recolor" : small.some((i) => !isSame(i) || sister(i)) ? "sister" : "group") : out.from === "look" ? "look" : out.from === "site" ? (out.shop ? "shop" : "site") : out.toss ? "toss" : few ? "part" : "name");
+  out.words = words.length;
   out.last = Math.max(0, ...used.map((i) => i.at || 0));
   const parcels = same.filter((i) => i.sold && (!alone(i) || isLot(i.name)) && out.price && i.price > 4 * out.price);
   out.parcel = out.soldN < 3 && parcels.length ? median(parcels) : null; // few sales, and sets that show it cost far more: it may be the piece that pulls the price up
@@ -276,19 +277,23 @@ export function verdict(items, kw, matches) {
 /** The owner's own rule (25 Dec 2026). "high" = every past sale of this very item was dear and what is on sale now is dear too, or gone.
  *  "low" = most copies go for little, however many there are. Everything else is "check", with the reason:
  *  once = one sale only, offer = nobody bought at that price yet, cheaper = on sale now for much less, mixed = both dear and cheap sales,
+ *  "alike" = dear going by similar names only, kept apart from "high" on screen (dearAlike).
  *  lack = a main site did not answer, parcel = sets with it cost far more, name = never seen in a matching picture, none = no price.
  *  lean = which way the unsettled ones point. Measured on 420 sold items: "high" (every price seen is dear) was dear 6 to 7 times in 8,
  *  "low" was dear about once in 9, so it is a hint and never a reason to skip.
  *  hot = the line in yen. maybe = something about it does reach that line, so it is worth a look first. */
 export function judge(r, hot) {
-  const j = weigh(r, hot); return j.k === "low" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
+  const j = weigh(r, hot); return (j.k === "low" || j.k === "alike") && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
 }
+/** Never seen in a matching picture, yet every similar listing points one way: three sales at least, three quarters of them dear, and nobody
+ *  offers one for less. 61 of the 65 items it was set on were dear. The cheap side gets no such rule: a miss there is a dear piece left behind. */
+const dearAlike = (r, hot) => { const l = (r.list || []).filter((i) => i.used), o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other); return r.words > 2 && l.length > 2 && part(l, 0.25) >= hot && o.every((i) => i.price >= hot); };
 function weigh(r, hot) {
   if (!r || r.status === "none") return { k: "check", by: "none", maybe: false, lean: "" };
   const lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, same = r.saleFrom !== "name" ? r.sale : null, sold = r.status !== "sale";
   const maybe = Math.max(r.price, hi, same?.price || 0, r.parcel || 0, r.kinds ? Math.max(...Object.values(r.kinds)) : 0, r.choose ? Math.max(...r.lines.map((l) => l.price)) : 0, (r.rare?.price || 0) / 1.5) >= hot, lean = lo >= hot ? "high" : maybe ? "mid" : "low", is = (k, by = "") => ({ k, by, maybe, lean });
   if (r.kinds) return maybe ? is("check", "kinds") : is("low");
-  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return is("check", "name");
+  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return dearAlike(r, hot) ? is("alike", "alike") : is("check", "name");
   if (r.choose) return maybe ? is("check", "lines") : is("low");
   if (r.parcel) return is("check", "parcel");
   if (!sold) return r.price >= hot ? is("check", "offer") : r.past && r.offers < 2 ? is("check", "mixed") : is("low");
