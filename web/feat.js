@@ -100,3 +100,42 @@ function tint(a, b, [A, B, tx, ty]) {
   if (P.length < 40) return null; const g = [0, 1, 2].map((c) => { const r = P.map(([p, q]) => (p[c] + 0.01) / (q[c] + 0.01)).sort((x, y) => x - y); return r[r.length >> 1]; });
   const D = P.map(([p, q]) => { const u = ab(p), v = ab(q.map((e, c) => e * g[c])); return Math.hypot(u[0] - v[0], u[1] - v[1]); }).sort((x, y) => x - y); return { left: D[D.length >> 1], gain: Math.max(...g) / Math.min(...g) };
 }
+
+// ---------- barcode on a box (EAN-13, the kind every Japanese product carries)
+const EAN_L = ["3211", "2221", "2122", "1411", "1132", "1231", "1114", "1312", "1213", "3112"].map((s) => [...s].map(Number)), EAN_FIRST = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+export const eanOk = (s) => /^\d{13}$/.test(s) && [...s].reduce((a, c, i) => a + c * (i % 2 ? 3 : 1), 0) % 10 === 0;
+/** Edge positions of one line of brightness -> [{code, a, b}] (a, b = where on the line). */
+function eanLine(v, n) {
+  // each point against the darkest and brightest near it, so shade across the box does not matter
+  const W = 24, lo = new Float32Array(n), hi = new Float32Array(n), B = Math.ceil(n / W), bl = new Float32Array(B).fill(255), bh = new Float32Array(B);
+  for (let i = 0; i < n; i++) { const b = (i / W) | 0; if (v[i] < bl[b]) bl[b] = v[i]; if (v[i] > bh[b]) bh[b] = v[i]; }
+  for (let i = 0; i < n; i++) { const b = (i / W) | 0; lo[i] = Math.min(bl[b], bl[Math.max(0, b - 1)], bl[Math.min(B - 1, b + 1)]); hi[i] = Math.max(bh[b], bh[Math.max(0, b - 1)], bh[Math.min(B - 1, b + 1)]); }
+  const E = []; let dark = false, prev = 0;
+  for (let i = 0; i < n; i++) { const d = hi[i] - lo[i] < 30 ? -1 : (lo[i] + hi[i]) / 2 - v[i], now = d > 0; if (now !== dark) { E.push(i - 1 + (prev === d ? 0.5 : Math.min(1, Math.max(0, prev / (prev - d))))); dark = now; } prev = d; }
+  const out = []; // E[even] = a bar starts
+  for (let s = 0; s + 59 < E.length; s += 2) {
+    const at = (k) => E[s + k], m = (at(59) - at(0)) / 95; if (m < 0.9) continue;
+    const near = (k, w, t) => Math.abs(at(k + 1) - at(k) - w * m) < t * m;
+    if (![0, 1, 2, 27, 28, 29, 30, 31, 56, 57, 58].every((k) => near(k, 1, 0.75))) continue;
+    const digit = (k, sets) => { const w = (at(k + 4) - at(k)) / 7; if (Math.abs(w - m) > 0.25 * m) return null; let best = null, second = 9; for (const g of sets) EAN_L.forEach((p, d) => { let e = 0; for (let j = 0; j < 4; j++) e += Math.abs((at(k + j + 1) - at(k + j)) / w - (g === "G" ? p[3 - j] : p[j])); if (!best || e < best.e) { second = best ? best.e : 9; best = { d, g, e }; } else if (e < second) second = e; }); return best.e < 1.9 && second - best.e > 0.25 ? best : null; };
+    const L = [], R = []; for (let i = 0; i < 6; i++) { L.push(digit(3 + i * 4, "LG")); R.push(digit(32 + i * 4, "L")); }
+    if ([...L, ...R].some((x) => !x)) continue;
+    const f = EAN_FIRST.indexOf(L.map((x) => x.g).join("")), code = f + [...L, ...R].map((x) => x.d).join(""); if (f >= 0 && eanOk(code)) out.push({ code, a: at(0), b: at(59) });
+  }
+  return out;
+}
+/** All product barcodes in a grey picture: [{code, x, y, w}] in pixels (middle, length). Any turn of the box; two lines have to agree. */
+export function barcodes(g, W, H) {
+  const seen = {}, len = Math.ceil(Math.hypot(W, H)), v = new Float32Array(len), r = new Float32Array(len), gap = Math.max(3, Math.round(Math.max(W, H) / 400));
+  for (let t = 0; t < 8; t++) {
+    const c = Math.cos((t * Math.PI) / 8), s = Math.sin((t * Math.PI) / 8);
+    for (let o = -len / 2; o < len / 2; o += gap) {
+      let n = 0, x0 = 0, y0 = 0;
+      for (let i = 0; i < len; i++) { const p = i - len / 2, x = W / 2 + p * c - o * s, y = H / 2 + p * s + o * c, xi = Math.floor(x), yi = Math.floor(y); if (xi < 0 || yi < 0 || xi >= W - 1 || yi >= H - 1) { if (n) break; continue; } if (!n) { x0 = x; y0 = y; } const fx = x - xi, fy = y - yi, q = yi * W + xi; v[n++] = (g[q] * (1 - fx) + g[q + 1] * fx) * (1 - fy) + (g[q + W] * (1 - fx) + g[q + W + 1] * fx) * fy; }
+      if (n < 95) continue; for (let i = 0; i < n; i++) r[i] = v[n - 1 - i];
+      for (const [line, back] of [[v, false], [r, true]]) for (const h of eanLine(line, n)) { const m = back ? n - 1 - (h.a + h.b) / 2 : (h.a + h.b) / 2; (seen[h.code] ??= []).push({ x: x0 + m * c, y: y0 + m * s, w: h.b - h.a }); }
+    }
+  }
+  const mid = (l, k) => l.map((p) => p[k]).sort((a, b) => a - b)[l.length >> 1];
+  return Object.entries(seen).filter(([, l]) => l.length > 1).map(([code, l]) => ({ code, n: l.length, x: mid(l, "x"), y: mid(l, "y"), w: mid(l, "w") })).sort((a, b) => b.n - a.n);
+}

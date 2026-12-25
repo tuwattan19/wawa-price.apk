@@ -1,5 +1,5 @@
 // Heavy work off the screen thread: finding the items in a photo, and comparing listing photos with a crop.
-import { features, compare } from "./feat.js";
+import { features, compare, barcodes } from "./feat.js";
 let sess, ort, base;
 async function model() {
   if (sess) return sess;
@@ -104,6 +104,7 @@ const ops = {
   async choose({ bmp, all }) {
     const s = 500 / Math.max(bmp.width, bmp.height), W = Math.round(bmp.width * s), H = Math.round(bmp.height * s), px = pixels(bmp, W, H); bmp.close(); return choose(all, W, H, px);
   },
+  async codes({ bmp }) { const W = bmp.width, H = bmp.height, d = pixels(bmp, W, H), g = new Uint8Array(W * H); bmp.close(); for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 151 + d[i * 4 + 2] * 28) >> 8; return barcodes(g, W, H).map((c) => ({ code: c.code, x: c.x / W, y: c.y / H, w: c.w / W })); },
   async ref({ key, blob }) { const bmp = await createImageBitmap(blob); refs.set(key, await feat(bmp, 320)); bmp.close(); },
   // quick look first; only a promising photo gets the full-size look that decides
   async same({ key, blob }) { const r = refs.get(key); if (!r) return null; const bmp = await createImageBitmap(blob); let c = compare(r, await feat(bmp, 240)); if (c.n >= 5) c = compare(r, await feat(bmp, 320)); bmp.close(); return c; },

@@ -91,3 +91,4 @@ tr.brief .pic { width:52px; height:52px; } tr.brief .yen { font-size:19px; } tr.
 tr.soft .yen, tr.soft .thb, tr.soft .tag, tr.soft .sub, tr.soft .src { opacity:.4; } .chip { display:inline-block; border-radius:8px; padding:2px 8px; font-size:14px; font-weight:800; margin-bottom:4px; } .why { color:#7a4a00; font-weight:600; }
 table .src { min-height:38px; padding:2px 0; }
 .chip.l-high { background:#f6c9bf; color:#7a1a14; } .chip.l-low { background:#e4efe8; color:#2d5a40; }
+.box .jan { position:absolute; right:0; top:0; padding:2px 6px; background:#fff; color:#111; font-size:14px; font-weight:700; border-radius:0 4px 0 6px; white-space:nowrap; }

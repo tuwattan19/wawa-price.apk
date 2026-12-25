@@ -24,6 +24,7 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
 /**
  * job.matches = an earlier Lens answer to reuse, so a retry costs no quota.
  * job.deep = few things in the photo: compare more pictures for each.
+ * job.jan = barcode read off the box: when sellers wrote it down, their listings say what it is and Lens is not asked.
  * job = {blob (crop), small (≤400px crop), key (SerpApi), cmp:{ref,same,drop}, onStep(text)}
  * shops = one listing per site whose picture shows this very item (alone or in a set); a site without one is left out.
  * Returns {title, query, shops, status, price, low, high, soldN, sale, saleSure, saleN, list, lens, errs, via}
@@ -34,11 +35,19 @@ export async function lookup(job) {
   const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "", site: e.site || "" }); };
   const ref = "r" + Math.random(), step = job.onStep || (() => {});
   let matches = [], kw = null, via = "lens", again = false; const pool = new Map();
-  const add = (list, w) => list.forEach((i, n) => { const k = i.src + i.id, s = w - n * 0.01, o = pool.get(k); if (!o) pool.set(k, { ...i, w: s, pts: -1 }); else { o.w = Math.max(o.w, s) + 0.2; o.lens ??= i.lens; } });
-  await job.cmp.ref(ref, job.small);
-  const run = (p, w) => p.then((l) => add(l, w), fail), pics = run(mercari.byImage(job.small), 0.6); // needs no words, so it runs while Lens is thinking
+  const add = (list, w) => list.forEach((i, n) => { const k = i.src + i.id, s = w - n * 0.01, o = pool.get(k); if (!o) pool.set(k, { pts: -1, ...i, w: s }); else { o.w = Math.max(o.w, s) + 0.2; o.lens ??= i.lens; } });
+  let bar = null, shot = job.small;
+  if (job.jan && !job.query) {
+    step("กำลังค้นจากบาร์โค้ด…");
+    try { bar = barcodeHits((await Promise.all(["sold", "sale"].map((st) => mercari.search(job.jan, st)))).flat()); } catch { /* the picture is searched instead */ }
+    // the photo shows the barcode side: compare the others with a listing's front picture
+    if (bar) { via = "jan"; add(bar.own, 8); for (const i of bar.own.filter((x) => x.thumb && !isLot(x.name)).slice(0, 3)) { const b = await photo(i.thumb.replace("/thumb/item/webp/", "/thumb/item/jpeg/")); if (b && b.size < 400000 && !/webp/.test(b.type)) { shot = b; break; } } }
+  }
+  await job.cmp.ref(ref, shot);
+  const run = (p, w) => p.then((l) => add(l, w), fail), pics = bar && shot === job.small ? null : run(mercari.byImage(shot), 0.6); // needs no words, so it runs while Lens is thinking
   try {
     if (job.query) kw = { title: job.query, words: job.query.split(/\s+/), query: job.query, type: null };
+    else if (bar) kw = keyword(matches = bar.matches);
     else {
       step("กำลังดูว่าคืออะไร…");
       if (job.matches) matches = job.matches; else try { matches = await lens.search(job.blob, job.key); } catch (e) { fail(e); via = ""; }
@@ -69,9 +78,9 @@ export async function lookup(job) {
     matches.slice(0, 20).forEach((m, n) => { const o = pool.get("mercari" + (m.link.match(/mercari\.com\/shops\/product\/(\w+)/)?.[1] || "-")); if (o) o.lens ??= n; });
     step("กำลังเทียบรูป…");
     const words = kw?.words || [];
-    const ranked = [...pool.values()].filter((i) => i.thumb).map((i) => ({ i, r: i.w + 3 * rare(i.name, words) - (isLot(i.name) ? 0.8 : 0) })).sort((a, b) => b.r - a.r);
+    const ranked = [...pool.values()].filter((i) => i.thumb && !i.jan).map((i) => ({ i, r: i.w + 3 * rare(i.name, words) - (isLot(i.name) ? 0.8 : 0) })).sort((a, b) => b.r - a.r);
     const all = [...ranked.filter((x) => x.i.sold).slice(0, job.deep ? 64 : 42), ...ranked.filter((x) => !x.i.sold).slice(0, job.deep ? 44 : 30)].sort((a, b) => b.r - a.r);
-    const done = () => ({ ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: matches, errs, via });
+    const done = () => ({ ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: bar ? [] : matches, errs, via });
     if (job.onPart) job.onPart(done());
     // shops Lens found: their picture must pass the same check before they get a button
     all.push(...matches.filter((m) => m.thumb && m.pts === undefined && shopOf(m) && shopOf(m) !== "Mercari" && ![...pool.values()].some((i) => i.url === m.link)).slice(0, 12).map((i) => ({ i })));
@@ -82,7 +91,7 @@ export async function lookup(job) {
     // only one or two sales behind the price: look again, this time with the clean photo and the full name of the listing that matched. Costs no Lens search.
     const v1 = verdict([...pool.values()], kw, matches);
     // (Mercari's picture search refuses webp, so its jpeg copy is fetched)
-    if (!job.query && (v1.status === "real" || v1.status === "sale" || v1.from === "look") && v1.soldN < 3) {
+    if (!job.query && !bar && (v1.status === "real" || v1.status === "sale" || v1.from === "look") && v1.soldN < 3) {
       step("กำลังตรวจซ้ำ…"); const by = v1.list.filter((i) => (i.sure || i.look) && i.thumb).sort((a, b) => b.sure - a.sure || b.sold - a.sold || b.pts - a.pts)[0], had = new Set(pool.keys());
       if (by) {
         const pic = await photo(by.thumb.replace("/thumb/item/webp/", "/thumb/item/jpeg/")), q = keyword([{ title: by.name }], 5)?.query, more = [];
@@ -96,7 +105,17 @@ export async function lookup(job) {
   } finally { job.cmp.drop(ref); }
   const v = verdict([...pool.values()], kw, matches), shops = [];
   await Promise.all(Object.values(sellers([...pool.values()], matches, kw, v.type, v.status === "real" ? v.price / 4 : 0)).map(async (l) => { for (const s of l.slice(0, 3)) if (!s.check || !(await gone(s.url))) return shops.push(s); }));
-  return { ...v, again, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: matches, errs, via };
+  return { ...v, again, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: bar ? [] : matches, errs, via };
+}
+
+/** One barcode for every kind in the series: it names the series, not which one is in the bag. */
+const MANY = /くじ|ガシャポン|ガチャ|カプセル|トレーディング|ランダム|ブラインド|食玩|エッグ|\bbox\b|ボックス|全\s*\d+\s*種|コレクション|コレクタブル|ワーコレ|アソート|第\s*\d+\s*弾|【\d{1,3}】/i;
+/** What sellers who wrote this barcode down are selling: {own (their listings), matches (the same, as picture-search answers)}, or null when nobody did or it covers many kinds. */
+export function barcodeHits(items) {
+  const l = items.filter((i) => !isDeal(i.name) && !RESERVED.test(i.name)), as = (i) => ({ title: i.name, link: i.url, site: "Mercari", thumb: i.thumb, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold, pts: 99, cover: 1, area: 1, same: true });
+  const kw = keyword(l.map(as)); if (!kw || isVague(kw.words) || l.some((i) => MANY.test(i.name.normalize("NFKC")))) return null;
+  const own = l.filter((i) => textMatch(i.name, kw.words) >= 0.5 && (!kw.line || !lineOf(i.name) || lineOf(i.name) === kw.line)); // some list the barcodes of other goods they sell
+  return own.length && own.length >= 0.5 * l.length ? { own: own.map((i) => ({ ...i, pts: 99, cover: 1, area: 1, jan: true })), matches: own.map(as) } : null;
 }
 
 /** A page that may sell the thing: not a blog, news, video, social or search page. */

@@ -12,7 +12,7 @@ const HOT = 2000; // the first versions wrote their own 3,000 whenever the setti
 if (!localStorage.getItem("hot2")) { if (localStorage.getItem("hot") === "3000") localStorage.removeItem("hot"); localStorage.setItem("hot2", "1"); }
 const yen = (n) => `¥${Math.round(n).toLocaleString("en-US")}`, thb = (n) => `฿${Math.round(n * S.rate).toLocaleString("en-US")}`;
 
-let env, root, img = null, boxes = [], spare = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, scanning = false, note = "", detecting = false;
+let env, root, img = null, boxes = [], spare = [], codes = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, scanning = false, note = "", detecting = false;
 
 // ---------- background workers: one finds items, the others compare pictures
 function pool(n) {
@@ -31,6 +31,13 @@ const crop = (b, side, q = 0.88) => new Promise((ok, no) => {
 });
 const dataUrl = (blob) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
 
+/** Barcodes are read off the full photo: their bars are too thin in the shrunk one. A photo without any is the usual case. */
+async function readCodes(full) {
+  const s = Math.min(1, 3200 / Math.max(full.width, full.height)), bmp = await createImageBitmap(full, { resizeWidth: Math.round(full.width * s), resizeHeight: Math.round(full.height * s), resizeQuality: "high" });
+  return workers().all.at(-1).call("codes", { bmp }, [bmp]);
+}
+/** The one product barcode inside this box. Books carry a second one for the price; two different ones are two things in one box. */
+const janOf = (b) => { const l = codes.filter((c) => !/^19[12]/.test(c.code) && c.x > b.x && c.x < b.x + b.w && c.y > b.y && c.y < b.y + b.h); return new Set(l.map((c) => c.code)).size === 1 ? l[0].code : ""; };
 /** Two looks at two sizes, each in its own worker: small things need the fine one, large ones the coarse one. */
 async function findItems() {
   const w = workers().all, look = async (n, size) => { const bmp = await createImageBitmap(img); return w[n].call("look", { bmp, size }, [bmp]); };
@@ -38,11 +45,11 @@ async function findItems() {
   return w[0].call("choose", { bmp, all: [...a, ...b] }, [bmp]);
 }
 async function openPhoto(file) {
-  if (!file) return; const me = ++scanId; note = ""; sel = -1; boxes = []; spare = []; rows = []; let looking;
+  if (!file) return; const me = ++scanId; note = ""; sel = -1; boxes = []; spare = []; codes = []; rows = []; let looking, reading = [];
   try {
     // shrink once: phone photos are 12+ megapixels, and 2000 px keeps every item sharp enough for Lens
     const full = await createImageBitmap(file, { imageOrientation: "from-image" }), s = Math.min(1, 2000 / Math.max(full.width, full.height)), c = document.createElement("canvas");
-    c.width = Math.round(full.width * s); c.height = Math.round(full.height * s); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); full.close(); img = c; looking = findItems(); looking.catch(() => {}); // starts while the picture for the screen is still being made
+    c.width = Math.round(full.width * s); c.height = Math.round(full.height * s); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); reading = readCodes(full).catch(() => []); reading.then(() => full.close()); img = c; looking = findItems(); looking.catch(() => {}); // starts while the picture for the screen is still being made
     img.url = URL.createObjectURL(await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85)));
   } catch { note = "เปิดรูปนี้ไม่ได้ ลองรูปอื่น (PHOTO)"; return go("home"); }
   detecting = true; go("photo");
@@ -50,6 +57,10 @@ async function openPhoto(file) {
     const found = await Promise.race([looking, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 60000))]);
     if (me !== scanId) return; const mine = boxes; // boxes drawn by hand while waiting stay
     const px = ([a, b, c2, d]) => ({ x: a * img.width, y: b * img.height, w: (c2 - a) * img.width, h: (d - b) * img.height }); boxes = [...found.items.map(px), ...mine]; spare = found.spare.map(px);
+    const read = await Promise.race([reading, new Promise((r) => setTimeout(r, 15000, []))]); if (me !== scanId) return;
+    codes = read.map((c) => ({ code: c.code, x: c.x * img.width, y: c.y * img.height, w: c.w * img.width }));
+    // a close-up of the barcode side may show nothing that looks like a thing
+    for (const c of codes) if (!boxes.some((b) => c.x > b.x && c.x < b.x + b.w && c.y > b.y && c.y < b.y + b.h)) { const w = Math.min(img.width, c.w * 1.8), x = Math.max(0, Math.min(img.width - w, c.x - w / 2)), h = Math.min(img.height, w), y = Math.max(0, Math.min(img.height - h, c.y - h / 2)); boxes.push({ x, y, w, h }); }
     if (!boxes.length) note = "ไม่เห็นสิ่งของชัดๆ ลากนิ้วบนรูปเพื่อตีกรอบเอง";
   } catch (e) { if (me !== scanId) return; note = `หากรอบเองไม่สำเร็จ ลากนิ้วบนรูปเพื่อตีกรอบ (BOX ${String(e.message).slice(0, 40)})`; }
   detecting = false; if (screen === "photo") draw();
@@ -59,11 +70,11 @@ async function openPhoto(file) {
 async function searchAll() {
   if (!S.key) { note = "ใส่ SerpApi key ก่อน (ครั้งเดียวพอ)"; return go("settings"); }
   const me = ++scanId, list = boxes.length ? boxes : [{ x: 0, y: 0, w: img.width, h: img.height }]; sel = -1; note = ""; open = -1; sort = { by: "price", dir: -1 }; scanning = true;
-  rows = list.map((b, i) => ({ i, b, state: "รอคิว…", done: false, r: null, thumb: "" })); go("table");
+  rows = list.map((b, i) => ({ i, b, jan: janOf(b), state: "รอคิว…", done: false, r: null, thumb: "" })); go("table");
   await Promise.all(rows.map(async (row) => { row.thumb = await dataUrl(await crop(row.b, 240, 0.8)); }));
   draw(); if (rows.some((r) => !r.done)) await lanes(rows, 5, (row) => one(row, me));
   // a slow line drops a page now and then: ask once more for what is missing (what did arrive is remembered, and Lens is not asked again)
-  const miss = rows.filter((r) => r.keep && r.r?.errs?.length); if (miss.length && me === scanId) { await new Promise((r) => setTimeout(r, 1500)); miss.forEach((r) => { r.done = false; r.again = true; r.state = "ขอข้อมูลที่ยังขาด…"; }); draw(); await lanes(miss, 3, (row) => one(row, me)); }
+  const miss = rows.filter((r) => (r.keep || r.r?.via === "jan") && r.r?.errs?.length); if (miss.length && me === scanId) { await new Promise((r) => setTimeout(r, 1500)); miss.forEach((r) => { r.done = false; r.again = true; r.state = "ขอข้อมูลที่ยังขาด…"; }); draw(); await lanes(miss, 3, (row) => one(row, me)); }
   if (me !== scanId) return; scanning = false; draw(); save(); refreshQuota();
 }
 async function lanes(list, n, fn) { let at = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (at < list.length) await fn(list[at++]); })); }
@@ -71,8 +82,8 @@ async function one(row, me, query = "") {
   const live = () => me === scanId; if (!live()) return;
   try {
     const [blob, small] = await Promise.all([crop(row.b, 1000), crop(row.b, 400, 0.85)]);
-    const r = await lookup({ blob, small, key: S.key, cmp, query, deep: rows.length < 5, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live() && !row.again) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
-    if (!live()) return; if (query) r.lens = row.keep || []; row.r = r; if (r.via) row.keep = r.lens;
+    const r = await lookup({ blob, small, key: S.key, cmp, query, jan: row.jan, deep: rows.length < 5, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live() && !row.again) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
+    if (!live()) return; if (query) r.lens = row.keep || []; row.r = r; if (r.via && r.via !== "jan") row.keep = r.lens;
   } catch (e) { if (!live()) return; row.r = { status: "none", title: "", list: [], lens: [], errs: [{ message: `ค้นไม่สำเร็จ (APP ${String(e.message).slice(0, 60)})` }] }; }
   row.done = true; draw();
 }
@@ -90,16 +101,16 @@ function back() {
   if (screen === "item") { screen = "table"; draw(); scrollTo(0, tableY); return true; }
   if (screen === "settings") { go(img ? "photo" : "home"); return true; }
   if (screen === "photo" && sel >= 0) { sel = -1; draw(); return true; }
-  if (screen === "table" || screen === "photo") { scanId++; scanning = false; img = null; boxes = []; rows = []; note = ""; detecting = false; localStorage.removeItem("last"); go("home"); return true; }
+  if (screen === "table" || screen === "photo") { scanId++; scanning = false; img = null; boxes = []; codes = []; rows = []; note = ""; detecting = false; localStorage.removeItem("last"); go("home"); return true; }
   return false;
 }
 
 // ---------- drawing the screens
 const quotaText = () => (quota ? `ค้นได้อีก ${quota.left} ชิ้นในเดือนนี้` : "");
-const boxHtml = (list, k, edit) => list.map((b, i) => `<div class="box${edit && i === sel ? " sel" : ""}" data-i="${i}" role="button" aria-label="ชิ้นที่ ${i + 1}" style="--c:${color(i)};left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"><span class="n">${i + 1}</span>${edit ? ["nw", "ne", "sw", "se"].map((h) => `<span class="h ${h}" data-h="${h}"></span>`).join("") : ""}</div>`).join("");
+const boxHtml = (list, k, edit) => list.map((b, i) => `<div class="box${edit && i === sel ? " sel" : ""}" data-i="${i}" role="button" aria-label="ชิ้นที่ ${i + 1}" style="--c:${color(i)};left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"><span class="n">${i + 1}</span>${edit && janOf(b) ? `<span class="jan">เจอบาร์โค้ด</span>` : ""}${edit ? ["nw", "ne", "sw", "se"].map((h) => `<span class="h ${h}" data-h="${h}"></span>`).join("") : ""}</div>`).join("");
 const VIEW = {
   home: () => `<div class="screen"><div class="bar"><b></b><button class="icon" data-a="settings">ตั้งค่า</button></div>${note ? `<div class="note">${esc(note)}</div>` : ""}
-    <div class="home"><div class="grow"><h1>ถ่ายของหลายชิ้น<br>แล้วดูราคาทีเดียว</h1><p>วางของให้เห็นเต็มชิ้น ไม่ทับกัน<br>แอปข้ามไม้บรรทัดกับป้ายชื่อให้เอง</p></div>
+    <div class="home"><div class="grow"><h1>ถ่ายของหลายชิ้น<br>แล้วดูราคาทีเดียว</h1><p>วางของให้เห็นเต็มชิ้น ไม่ทับกัน<br>แอปข้ามไม้บรรทัดกับป้ายชื่อให้เอง</p><p><b>มีกล่องหรือซอง?</b> ถ่ายด้านที่มีบาร์โค้ด ผลจะตรงกว่า</p></div>
     <button class="big" data-a="cam">ถ่ายรูป</button><button class="big alt" data-a="pick">เลือกรูปในเครื่อง</button><div class="quota">${quotaText() || "&nbsp;"}</div></div></div>`,
   photo: () => {
     const k = fit(innerWidth - 12, innerHeight - 330), n = boxes.length;
@@ -107,7 +118,7 @@ const VIEW = {
     <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => ({ b, i })).sort((p, q) => q.b.w * q.b.h - p.b.w * p.b.h).map(({ b, i }) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
     <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ ชิ้นไหนไม่มีกรอบ แตะที่ของได้เลย" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
     <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>
-    <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตา ${n || 1} จากที่เหลือ ${quota.left}</div>` : ""}</div></div>`;
+    <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตา${boxes.some(janOf) ? "ไม่เกิน" : ""} ${n || 1} จากที่เหลือ ${quota.left}</div>` : ""}</div></div>`;
   },
   table: () => {
     const left = rows.filter((r) => !r.done).length, k = img ? fit(innerWidth - 20, innerHeight * 0.26) : 0, errs = [...new Set(rows.flatMap((r) => (r.r?.errs || []).map((e) => e.message)))];
@@ -157,6 +168,7 @@ function aboutHtml(r) {
   if (r.unknown) return `<div class="about">Google Lens เจอแต่ของคนละอย่าง จึงไม่เดาราคาให้ ลองถ่ายด้านหน้าให้ชัด ไม่มีแสงสะท้อน แล้วค้นใหม่</div>`;
   if (r.status === "none") return nextHtml(r);
   const j = judge(r, S.hot), n = onSale(r), all = n + (r.saleN?.name || 0), lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, out = (r.about || []).slice(0, 2).map((k) => FACT[k]);
+  if (r.via === "jan" && r.why !== "same") out.unshift("รู้ว่าเป็นอะไรจากบาร์โค้ดบนกล่อง");
   if (r.status !== "sale") {
     if (r.sale && r.saleFrom !== "name" && r.sale.price < 0.8 * (r.unsure ? r.q1 : r.price)) out.push(`ตอนนี้มีคนขายถูกกว่าราคาที่เคยขายได้`);
     if (r.soldN === 1 && r.from !== "site" && j.by !== "once") out.push(`ราคานี้มาจากการขายแค่ครั้งเดียว${r.again ? " (ค้นซ้ำแล้ว)" : ""}`);
@@ -167,7 +179,7 @@ function aboutHtml(r) {
   if (r.past) out.push(`เคยมีขายได้ ${yen(r.past.price)} แต่ตอนนี้มีคนขายอยู่ราว ${yen(r.sale?.price || r.price)} อาจเป็นคนละรุ่นหรือขายรวม ${ext(r.past.url, "ดูประกาศนั้น")}`);
   if (r.why === "group" || (r.status === "none" && lots(r).length)) out.push("เจอแต่ประกาศที่ขายรวมหลายชิ้น");
   out.push(all > 14 ? `มีคนขายอยู่เยอะ (${n ? `แบบเดียวกัน ${n}` : ""}${n && all > n ? ", " : ""}${all > n ? `ชื่อคล้าย ${all - n}` : ""} ชิ้น)` : n ? "" : "ตอนนี้ไม่พบคนขายแบบเดียวกัน");
-  const why = r.why && WHY[r.why] ? `<b>เจอราคานี้เพราะ</b> ${WHY[r.why][1]}` : "", facts = out.filter(Boolean);
+  const why = r.why && WHY[r.why] ? `<b>เจอราคานี้เพราะ</b> ${r.via === "jan" && r.why === "same" ? "เลขบาร์โค้ดบนกล่องตรงกับที่ผู้ขายเขียนไว้ในประกาศ" : WHY[r.why][1]}` : "", facts = out.filter(Boolean);
   return `<div class="about">${why}${facts.length ? `<ul>${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}</div>${nextHtml(r)}`;
 }
 /** No exact match: say so, and point at the pages worth opening, with the reason. */
