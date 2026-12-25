@@ -59,8 +59,6 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
     // what is left of the bag around them (a corner, a strip across both) is not an item
     if (bags.size) top = outer(L.filter((b) => !bags.has(b) && (whole.has(b) || [...whole].reduce((s, c) => s + inter(b, c), 0) < 0.25 * ar(b))), 0.55);
   }
-  // a box laid across two bigger, clearer items, made up of a piece of each, is neither
-  top = top.filter((b) => { const c = top.filter((k) => k !== b && k[4] >= b[4] && ar(k) > ar(b) && inter(k, b) > 0.15 * ar(b)).map((k) => inter(k, b) / ar(b)).sort((x, y) => y - x); return !(c.length > 1 && c[0] < 0.9 && c[0] + c[1] > 0.8); });
   // everything found but not clearly an item goes to spare: no box is drawn, a tap on the thing adds it
   const largest = (l) => l.reduce((m, b) => Math.max(m, ar(b)), 0), big = largest(top), busy = top.filter((b) => ar(b) > 0.06 * big).length > 6;
   let keep = top;
@@ -93,7 +91,7 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
 async function feat(bmp, side) {
   const s = side / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s), d = pixels(bmp, w, h), g = new Float32Array(w * h);
   for (let i = 0; i < g.length; i++) g[i] = d[4 * i] * 0.299 + d[4 * i + 1] * 0.587 + d[4 * i + 2] * 0.114;
-  const f = features(g, w, h); f.rgb = d; return f;
+  return features(g, w, h);
 }
 const refs = new Map();
 const ops = {

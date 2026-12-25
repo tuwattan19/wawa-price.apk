@@ -17,7 +17,7 @@ const SHOPLIKE = /mercari|メルカリ|フリマ|yahoo|ヤフオク|ラクマ|�
 
 /** -> { title, words:[strongest agreement first] , query } or null when the matches say nothing usable. */
 export function keyword(matches, max = 5) {
-  const top = matches.slice(0, 20).map((m, i) => ({ m, i, t: cleanTitle(m.title), n: norm(cleanTitle(m.title)), w: (1 / (1 + i * 0.12)) * (SHOPLIKE.test((m.source || "") + (m.link || "")) ? 1.6 : 1) * (m.same ? 1.6 : 1) })).filter((x) => x.t);
+  const top = matches.slice(0, 20).map((m, i) => ({ m, i, t: cleanTitle(m.title), n: norm(cleanTitle(m.title)), w: (1 / (1 + i * 0.12)) * (SHOPLIKE.test((m.source || "") + (m.link || "")) ? 1.6 : 1) })).filter((x) => x.t);
   if (!top.length) return null;
   const score = (tok) => { const n = norm(tok); return n.length < 2 ? 0 : top.reduce((s, x) => s + (x.n.includes(n) ? x.w : 0), 0); };
   const hits = (tok) => { const n = norm(tok); return top.filter((x) => x.n.includes(n)).length; };
@@ -26,7 +26,7 @@ export function keyword(matches, max = 5) {
   for (const x of top) {
     if (!JP.test(x.t) && top.some((y) => JP.test(y.t))) continue;
     const ts = [...new Set(tokens(x.m.title))]; if (!ts.length) continue;
-    const s = ts.filter((t) => !ts.some((u) => u !== t && norm(u).includes(norm(t)))).map(score).sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0) * (LOT.test(x.t) ? 0.75 : 1) * (!line || !lineOf(x.t) ? 1 : lineOf(x.t) === line ? 1.5 : 0.1) * (kindOk(x) ? 1 : 0.3) * (x.m.same ? 1.5 : 1) + x.w;
+    const s = ts.filter((t) => !ts.some((u) => u !== t && norm(u).includes(norm(t)))).map(score).sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0) * (LOT.test(x.t) ? 0.75 : 1) * (!line || !lineOf(x.t) ? 1 : lineOf(x.t) === line ? 1.5 : 0.1) * (kindOk(x) ? 1 : 0.3) + x.w;
     if (!best || s > best.s) best = { s, x, ts };
   }
   if (!best) return null;
@@ -42,7 +42,7 @@ export function keyword(matches, max = 5) {
   const picked = [];
   for (const a of ts) if (!picked.some((p) => norm(p.t).includes(norm(a.t)) || norm(a.t).includes(norm(p.t)))) { picked.push(a); if (picked.length >= max) break; }
   for (const p of picked) p.t = p.t.replace(/(?<=..)20\d\d年?$/, ""); // a wrong year glued to a word hides every right listing
-  return { kinds: kind ? null : kindVote(matches, true).slice(0, 2), line, lineSure: sure, flat: !!kind && kind !== "フィギュア", title: best.x.t, words: picked.map((p) => p.t), query: [...picked].sort((a, b) => a.pos - b.pos).map((p) => p.t).join(" ") };
+  return { line, lineSure: sure, flat: !!kind && kind !== "フィギュア", title: best.x.t, words: picked.map((p) => p.t), query: [...picked].sort((a, b) => a.pos - b.pos).map((p) => p.t).join(" ") };
 }
 
 export const isLot = (t) => LOT.test((t || "").normalize("NFKC")), isDeal = (t) => HARD.test(t || "") || /^[^\s]{1,12}\*[^\s]{0,4}様/.test(t || "") && /リクエスト/.test(t);
@@ -71,11 +71,10 @@ export function lineVote(matches) {
   const l = Object.keys(n).sort((a, b) => n[b] - n[a]), all = l.reduce((s, k) => s + n[k], 0);
   return { line: l[0] || null, sure: !l.length || n[l[0]] >= 0.6 * all };
 }
-/** Kind of goods the picture search points at, weighed the same way; null when it is a toss-up (both = the two it is between).
- *  A shop whose picture was compared here and is this very item (same) outweighs the rest. */
-export function kindVote(matches, both) {
-  const n = {}; matches.slice(0, 20).forEach((m, i) => { const k = typeOf(m.title); if (k) n[k] = (n[k] || 0) + (SECOND.test(m.link || "") ? 2 : 1) / (1 + i * 0.3) + (m.same ? 3 : 0); });
-  const l = Object.keys(n).sort((a, b) => n[b] - n[a]); return both ? l.slice(0, 2) : l.length && n[l[0]] > 1.3 * (n[l[1]] || 0) ? l[0] : null;
+/** Kind of goods the picture search points at, weighed the same way; null when it is a toss-up. */
+export function kindVote(matches) {
+  const n = {}; matches.slice(0, 20).forEach((m, i) => { const k = typeOf(m.title); if (k) n[k] = (n[k] || 0) + (SECOND.test(m.link || "") ? 2 : 1) / (1 + i * 0.3); });
+  const l = Object.keys(n).sort((a, b) => n[b] - n[a]); return l.length && n[l[0]] > 1.3 * (n[l[1]] || 0) ? l[0] : null;
 }
 const SECOND = /mercari\.com|paypayfleamarket|auctions\.yahoo|fril\.jp/;
 /** Two or more kinds of goods in one title: a mixed parcel, whose price says nothing about one of them. */

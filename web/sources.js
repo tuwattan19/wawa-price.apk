@@ -5,7 +5,7 @@
 export class SiteError extends Error {
   constructor(site, code, detail = "") { super(code === "QUOTA" ? `โควตาค้นรูปของ ${site} เดือนนี้หมดแล้ว (QUOTA)` : code === "KEY" ? `SerpApi key ใช้ไม่ได้ ไปที่ตั้งค่าแล้ววาง key ใหม่ (KEY)` : `${site} ใช้ไม่ได้ชั่วคราว (${code})`); this.site = site; this.code = code; this.detail = String(detail).slice(0, 160); }
 }
-const slow = {}; // site -> {n: timeouts in a row, until}: after four (a slow line loses one or two), stop waiting for that site for half a minute
+const slow = {}; // site -> {n: timeouts in a row, until}: after two, stop waiting for that site for a minute
 async function http(site, url, opt = {}, ms = 20000) {
   if (slow[site]?.until > Date.now()) throw new SiteError(site, "TIMEOUT");
   let timer; const ctl = new AbortController();
@@ -17,7 +17,7 @@ async function http(site, url, opt = {}, ms = 20000) {
       if (!r.ok) throw new SiteError(site, "HTTP " + r.status, text);
       delete slow[site]; return text;
     })()]);
-  } catch (e) { if (e.code === "TIMEOUT") { const n = (slow[site]?.n || 0) + 1; slow[site] = { n, until: n > 3 ? Date.now() + 30000 : 0 }; } throw e instanceof SiteError ? e : new SiteError(site, "NET", e.message); }
+  } catch (e) { if (e.code === "TIMEOUT") { const n = (slow[site]?.n || 0) + 1; slow[site] = { n, until: n > 1 ? Date.now() + 60000 : 0 }; } throw e instanceof SiteError ? e : new SiteError(site, "NET", e.message); }
   finally { clearTimeout(timer); }
 }
 const json = (site, t) => { try { return JSON.parse(t); } catch { throw new SiteError(site, "PARSE", t); } };
@@ -25,14 +25,6 @@ const json = (site, t) => { try { return JSON.parse(t); } catch { throw new Site
 function gate(n) { let free = n; const q = []; return async (fn) => { if (!free) await new Promise((r) => q.push(r)); else free--; try { return await fn(); } finally { const next = q.shift(); if (next) next(); else free++; } }; }
 /** One quiet retry for a network hiccup; not for a refusal. */
 async function twice(fn) { try { return await fn(); } catch (e) { if (!/NET|HTTP 5|HTTP 429/.test(e.code || "")) throw e; await new Promise((r) => setTimeout(r, 1200)); return fn(); } }
-
-/** The same question asked again within ten minutes (cards of one series, a retry) is answered from memory; a failure is not kept. */
-const kept = new Map();
-function once(key, fn) {
-  const now = Date.now(); for (const [k, v] of kept) if (now - v.t > 600000 || kept.size > 1500) kept.delete(k); else break;
-  if (!kept.has(key)) { const p = fn(); kept.set(key, { t: now, p }); p.then((r) => { if (r === null) kept.delete(key); }, () => kept.delete(key)); }
-  return kept.get(key).p;
-}
 
 // ---------------------------------------------------------------- Mercari (api.mercari.jp, DPoP signed like the web site)
 const M = "Mercari", mGate = gate(8);
@@ -54,20 +46,21 @@ const cond = (keyword, status, sort, order) => ({
   itemConditionId: [], shippingPayerId: [], shippingFromArea: [], shippingMethod: [], colorId: [], hasCoupon: false, attributes: [], itemTypes: [], skuIds: [], shopIds: [], excludeShippingMethodIds: [],
 });
 const mItem = (i) => ({
-  src: "mercari", id: i.id, name: i.name || "", price: Number(i.price), sold: /SOLD|TRADING/i.test(i.status || ""), at: Number(i.updated) * 1000 || 0, poor: Number(i.itemConditionId) > 4, thumb: (i.thumbnails || [])[0] || "",
+  src: "mercari", id: i.id, name: i.name || "", price: Number(i.price), sold: /SOLD|TRADING/i.test(i.status || ""), thumb: (i.thumbnails || [])[0] || "",
   url: `https://jp.mercari.com/${i.itemType === "ITEM_TYPE_BEYOND" ? "shops/product" : "item"}/${i.id}`,
 });
 const mList = (j) => { if (!Array.isArray(j.items)) throw new SiteError(M, "PARSE", JSON.stringify(j)); return j.items.filter((i) => !i.isNoPrice && Number(i.price) > 0).map(mItem); };
 const MST = { sold: ["STATUS_SOLD_OUT", "STATUS_TRADING"], sale: ["STATUS_ON_SALE"], all: [] };
 
 export const mercari = {
-  search: (q, st, n = 60) => once(`m ${st} ${n} ${q}`, async () =>
-    mList(await mPost("https://api.mercari.jp/v2/entities:search", {
+  async search(q, st, n = 60) {
+    return mList(await mPost("https://api.mercari.jp/v2/entities:search", {
       userId: "", config: { responseToggles: ["QUERY_SUGGESTION_WEB_1"] }, pageSize: n, pageToken: "", searchSessionId: crypto.randomUUID().replace(/-/g, ""),
       source: "BaseSerp", indexRouting: "INDEX_ROUTING_UNSPECIFIED", thumbnailTypes: [], searchCondition: cond(q, MST[st], "SORT_SCORE", "ORDER_DESC"),
       serviceFrom: "suruga", withItemBrand: true, withItemSize: false, withItemPromotions: true, withItemSizes: true, withShopname: false, useDynamicAttribute: true, withSuggestedItems: true,
       withOfferPricePromotion: true, withProductSuggest: true, withParentProducts: false, withProductArticles: true, withSearchConditionId: false, withAuction: true,
-    }))),
+    }));
+  },
   /** Mercari's own picture search. Looser than Lens; the caller must verify the pictures. */
   async byImage(blob, st = "all") {
     const u8 = new Uint8Array(await blob.arrayBuffer()); let s = ""; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192));
@@ -93,16 +86,16 @@ export const yahoo = {
   async get(id) {
     try { const d = json(Y, await yGate(() => http(Y, `https://paypayfleamarket.yahoo.co.jp/api/item/v2/items/${id}`, {}, 8000))); return d.price > 0 ? { src: "yahoo", id: d.id, name: d.title || "", price: d.price, sold: d.status !== "OPEN", thumb: d.images?.[0]?.url || d.thumbnailImageUrl || "", url: `https://paypayfleamarket.yahoo.co.jp/item/${d.id}` } : null; } catch { return null; }
   },
-  search: (q, st, n = 50) => once(`y ${st} ${n} ${q}`, async () => {
+  async search(q, st, n = 50) {
     const url = st === "sold" ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}&b=1&n=${n}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}&b=1&n=${n}`;
-    const t = await yGate(() => twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 25000)));
+    const t = await yGate(() => twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 15000)));
     const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); if (!m) throw new SiteError(Y, "PARSE", t.slice(0, 160));
     const j = json(Y, m[1]), s = (j.props?.initialState || j.props?.pageProps?.initialState)?.search; if (!s) throw new SiteError(Y, "PARSE", "no search");
     return (s.items?.listing?.items || []).filter((i) => !i.isNoPrice).map((i) => ({
-      src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /USED[68]0/.test(i.itemCondition || ""), thumb: i.imageUrl || "",
+      src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", thumb: i.imageUrl || "",
       url: i.isFleamarketItem ? `https://paypayfleamarket.yahoo.co.jp/item/${i.auctionId}` : `https://auctions.yahoo.co.jp/jp/auction/${i.auctionId}`,
     })).filter((i) => i.price > 0);
-  }),
+  },
 };
 
 // ---------------------------------------------------------------- Google Lens through SerpApi (250 free searches a month)
@@ -127,49 +120,10 @@ export const lens = {
   async quota(apiKey) { const j = await sa("/account.json?" + new URLSearchParams({ api_key: apiKey }), {}, 15000); return { left: j.total_searches_left, month: j.searches_per_month }; },
 };
 
-/** Yen for one unit of other money, today's rate, or {} when it cannot be had: then the foreign price is shown as it is. */
-const rates = () => once("rates", async () => { try { const j = await (await fetch("https://open.er-api.com/v6/latest/JPY")).json(), o = {}; for (const c in j.rates) o[c] = 1 / j.rates[c]; return o.USD ? o : null; } catch { return null; } }).then((r) => r || {});
-export const inYen = async (price, cur) => { const r = cur === "JPY" ? 1 : (await rates())[cur]; return r ? Math.round(price * r) : 0; };
-const sGate = gate(4);
-/** What the page behind a Lens link asks: {price (yen), sold, from ("USD 12" when converted)} or {no: "block" | "none" | "net"}. */
-export const shopPrice = (url) => once("p " + url, async () => {
-  const [, a, b] = url.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)|paypayfleamarket\.yahoo\.co\.jp\/item\/(\w+)/) || [];
-  if (a || b) { const i = await (a ? mercari.get(a) : yahoo.get(b)); return i ? { price: i.price, sold: i.sold } : { no: "none" }; }
-  try {
-    const t = await sGate(() => Promise.race([fetch(url, { headers: { "accept-language": "ja" } }).then(async (r) => (r.ok ? r.text() : r.status === 404 || r.status === 410 ? "" : null)), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 15000))]));
-    if (t === null) return { no: "block" }; const p = pagePrice(t, url); if (!p) return { no: "none" };
-    const y = await inYen(p.price, p.cur); return { price: y, sold: p.sold, from: p.cur === "JPY" ? "" : `${p.cur} ${p.price.toLocaleString("en-US")}` };
-  } catch { return { no: "net" }; }
-});
-
 /** True only when the page says it no longer exists. A shop that blocks programs (Suruga-ya) still opens in the browser. */
 export const gone = (url, ms = 6000) => Promise.race([fetch(url).then((r) => r.status === 404 || r.status === 410, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
 
-const pGate = gate(12); // hundreds of photos must not push the price pages off a slow phone line
 /** A listing photo as a Blob, or null. */
-export const photo = (url, ms = 9000) => once(url, () => pGate(async () => {
+export async function photo(url, ms = 9000) {
   try { return await Promise.race([fetch(url).then((r) => (r.ok ? r.blob() : null)), new Promise((r) => setTimeout(() => r(null), ms))]); } catch { return null; }
-}));
-
-// ---------------------------------------------------------------- any other shop Lens points at: the price its own page states
-const num = (v) => { const n = Number(String(v ?? "").normalize("NFKC").replace(/[^\d.]/g, "")); return n > 0 && n < 1e8 ? n : 0; };
-const plain = (s) => s.replace(/&quot;|&#34;/g, '"').replace(/&yen;|&#165;|&#xa5;|￥/gi, "¥").replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&");
-/** Price in the page's own product data -> {price, cur:"JPY"|"USD"|..., sold:true|false|null} or null. Never a number picked from loose text of several goods. */
-export function pagePrice(html, url = "") {
-  const out = (price, cur, stock) => { const n = num(price), c = String(cur || (/\.jp(\/|$)/.test(url) ? "JPY" : "")).toUpperCase(); return n && /^[A-Z]{3}$/.test(c) ? { price: n, cur: c, sold: /SoldOut|OutOfStock|Discontinued/i.test(stock || "") ? true : /InStock|LimitedAvailability|PreOrder/i.test(stock || "") ? false : null } : null; };
-  // 1 structured data of the one product the page is about
-  const goods = []; const walk = (o, d = 0) => { if (!o || typeof o !== "object" || d > 6) return; if (Array.isArray(o)) return o.forEach((x) => walk(x, d + 1)); if (/Product/.test(String(o["@type"])) && o.offers) goods.push(o); for (const k of ["@graph", "mainEntity", "hasVariant"]) walk(o[k], d + 1); };
-  for (const [, t] of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { try { walk(JSON.parse(t.replace(/[\u0000-\u001f]+/g, " ").trim())); } catch { /* broken data on the page: try the next way */ } }
-  for (const g of goods.slice(0, 1)) for (const o of [g.offers].flat()) { const s = [o.priceSpecification].flat()[0], r = out(o.price ?? o.lowPrice ?? s?.price, o.priceCurrency || s?.priceCurrency, o.availability); if (r) return r; }
-  // 2 meta tags made for sharing the product
-  const attr = (tag, k) => plain(tag.match(new RegExp(`\\b${k}\\s*=\\s*"([^"]*)"|\\b${k}\\s*=\\s*'([^']*)'`, "i"))?.slice(1).find((x) => x != null) || "");
-  const tags = html.match(/<[a-z][^>]*\b(?:property|name|itemprop)\s*=\s*["'](?:[a-z]+:)?(?:price|pricecurrency|availability|price:amount|price:currency)["'][^>]*>/gi) || [], get = (re) => { const t = tags.find((x) => re.test(x)); return t && (attr(t, "content") || attr(t, "href")); };
-  const meta = out(get(/:price:amount|"product:price"/i), get(/price:currency|pricecurrency/i), get(/availability/i)); if (meta) return meta;
-  // 3 microdata, also when the number is the element's text
-  const at = html.search(/itemprop\s*=\s*["']price["']/i); if (at > 0) { const tag = html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1), r = out(attr(tag, "content") || html.slice(at + tag.length - (at - html.lastIndexOf("<", at)), at + 400).match(/^[^<\d]*([\d,，]+)/)?.[1], get(/pricecurrency/i), get(/availability/i)); if (r) return r; }
-  // 4 the few big shops that only print it, each at a known place
-  const own = OWN.find(([re]) => re.test(url)); if (own) { const m = plain(html).match(own[1]); if (m) return out(m[1], "JPY"); }
-  // 5 one single tax-included price on the whole page can only be this one
-  const all = new Set([...plain(html).normalize("NFKC").matchAll(/([\d,]{3,})\s*円\s*(?:<[^>]*>\s*)*\(\s*(?:税込|内税)/g)].map((m) => num(m[1]))); return all.size === 1 ? out([...all][0], "JPY") : null;
 }
-const OWN = [[/yodobashi\.com\/product/, /¥([\d,]+)<span class="fs10">（税込/], [/hobbystock\.jp\/item/, /productInfo__sellingPrice">\s*([\d,]+)円/], [/goodsmile\.info\/.*product/, /<dd>\s*([\d,]+)円\s*（税込）/], [/toys-zero\.com\/\?pid/, /class="price">\s*([\d,]+)円/], [/alter-web\.jp\/products/, /<td>\s*([\d,]+)円\+税/], [/amazon\.co\.jp\/.*dp\//, /id="corePrice[\s\S]{0,3000}?a-offscreen">\s*¥([\d,]+)/]];
