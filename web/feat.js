@@ -1,6 +1,6 @@
 // "Is this listing photo the same print/object as my crop?" Plain-JS SIFT-style matching, no library.
 // features(gray, w, h) -> {n, xy, d}; compare(a, b) -> {n: points that agree on one shift+turn+zoom,
-// cover: share of the crop those points spread over, area: share of the listing photo the item fills}.
+// cover: share of the crop those points spread over, area: share of the listing photo the item fills, a long thin thing counted more, as it never fills one}.
 const S = 3, SIG = 1.6, DESC = 128;
 
 function blur(src, w, h, sigma) {
@@ -61,9 +61,27 @@ export function features(gray, w, h, max = 450) {
     }
   }
   const d = new Float32Array(ds.length * DESC); ds.forEach((e, i) => d.set(e, i * DESC));
-  return { w: W0, h: H0, n: ds.length, xy: Float32Array.from(xy), d };
+  // cells of the 4 x 4 grid burnt out by a lamp or a shiny sleeve: nothing can be seen there, so nothing is asked of them
+  const burnt = new Set(), hot = new Float32Array(16), all = new Float32Array(16); for (let y = 0; y < H0; y += 2) for (let x = 0; x < W0; x += 2) { const c = Math.min(3, Math.floor((y / H0) * 4)) * 4 + Math.min(3, Math.floor((x / W0) * 4)); all[c]++; if (gray[y * W0 + x] > 248) hot[c]++; }
+  for (let c = 0; c < 16; c++) if (hot[c] > 0.3 * all[c]) burnt.add(c);
+  return { w: W0, h: H0, burnt, n: ds.length, xy: Float32Array.from(xy), d };
 }
 
+const TOP = 6;
+/** Best fit of a flat thing seen at a slant (least squares) through agreeing points, or null when it would be squeezed or mirrored beyond what a hand-held photo does. */
+function lean(pts) {
+  const n = pts.length; if (n < 6) return null; let mx = 0, my = 0, ux = 0, uy = 0; for (const e of pts) { mx += e[0]; my += e[1]; ux += e[2]; uy += e[3]; } mx /= n; my /= n; ux /= n; uy /= n;
+  let xx = 0, xy = 0, yy = 0, xu = 0, yu = 0, xv = 0, yv = 0; for (const e of pts) { const x = e[0] - mx, y = e[1] - my, u = e[2] - ux, v = e[3] - uy; xx += x * x; xy += x * y; yy += y * y; xu += x * u; yu += y * u; xv += x * v; yv += y * v; }
+  const D = xx * yy - xy * xy; if (D < 1e-3 * (xx + yy) ** 2) return null; // all on one line
+  const a = (xu * yy - yu * xy) / D, b = (yu * xx - xu * xy) / D, c = (xv * yy - yv * xy) / D, d = (yv * xx - xv * xy) / D, det = a * d - b * c, q = a * a + b * b + c * c + d * d; // q / det = ratio of the two stretches + its inverse
+  return det > 0.02 && q / det < 2.6 ? [a, b, ux - a * mx - b * my, c, d, uy - c * mx - d * my] : null;
+}
+/** Does listing photo show the crop? make(side) -> features of the photo at that size; ref = {a: crop at 420 px, b: at 320 px}. A quick small look first;
+ *  a promising photo gets the fine one, which sees through glare and a tilted phone, and when that leaves doubt the 320 px one, better for figures. */
+export async function look(ref, make) {
+  const q = compare(ref.a, await make(240)); if (q.n < 4) return q; const ok = (c) => c.n >= 8 && c.cover >= 0.44, c = compare(ref.a, await make(420)); if (ok(c)) return c;
+  const d = compare(ref.b, await make(320)); return ok(d) || d.n > c.n ? d : c;
+}
 export const inliers = (a, b) => compare(a, b).n;
 export function compare(a, b) {
   const none = { n: 0, cover: 0, area: 0 }; if (a.n < 6 || b.n < 6) return none;
@@ -74,31 +92,36 @@ export function compare(a, b) {
     if (2 - 2 * b1 < 0.64 * (2 - 2 * b2)) m.push([a.xy[2 * i], a.xy[2 * i + 1], b.xy[2 * j1], b.xy[2 * j1 + 1]]);
   }
   if (m.length < 5) return none;
-  // every pair of matches proposes one similarity transform; keep the one most distinct points agree with
-  let best = 0, bz = 0, bs = [], bt = null; const N = m.length, tries = Math.min(1500, N * (N - 1) / 2); let r = 7;
+  // every pair of matches proposes a shift + turn + zoom; the few most points agree with are kept. [a, b, tx, c, d, ty]: x' = a x + b y + tx, y' = c x + d y + ty
+  let r = 7; const N = m.length, tries = Math.min(1500, N * (N - 1) / 2), tops = [];
+  const agree = ([a1, b1, tx, c1, d1, ty], tol) => { const seen = new Set(), pts = []; for (const e of m) if ((a1 * e[0] + b1 * e[1] + tx - e[2]) ** 2 + (c1 * e[0] + d1 * e[1] + ty - e[3]) ** 2 < tol) { const k = (Math.round(e[0]) << 12) | Math.round(e[1]); if (!seen.has(k)) { seen.add(k); pts.push(e); } } return pts; };
   const rnd = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   for (let t = 0; t < tries; t++) {
     const p = m[Math.floor(rnd() * N) % N], q = m[Math.floor(rnd() * N) % N], dx = q[0] - p[0], dy = q[1] - p[1], ex = q[2] - p[2], ey = q[3] - p[3], L = dx * dx + dy * dy; if (L < 100) continue;
     const A = (ex * dx + ey * dy) / L, B = (ey * dx - ex * dy) / L, z = Math.sqrt(A * A + B * B); if (z < 0.15 || z > 4) continue;
-    const tx = p[2] - A * p[0] + B * p[1], ty = p[3] - B * p[0] - A * p[1]; const seen = new Set(), pts = [];
-    for (const e of m) if ((A * e[0] - B * e[1] + tx - e[2]) ** 2 + (B * e[0] + A * e[1] + ty - e[3]) ** 2 < 25) { const k = (Math.round(e[0]) << 12) | Math.round(e[1]); if (!seen.has(k)) { seen.add(k); pts.push(e); } }
-    if (pts.length > best) { best = pts.length; bz = z; bs = pts; bt = [A, B, tx, ty]; }
+    const M = [A, -B, p[2] - A * p[0] + B * p[1], B, A, p[3] - B * p[0] - A * p[1]], pts = agree(M, 25);
+    if (tops.length < TOP || pts.length > tops[TOP - 1].pts.length) { tops.push({ M, pts }); tops.sort((x, y) => y.pts.length - x.pts.length); if (tops.length > TOP) tops.length = TOP; }
   }
+  if (!tops.length) return none;
+  // a thing lying at a slant is squeezed one way: let the best few guesses lean and see whether more points fall in place
+  let top = tops[0]; for (const g of tops) { let cur = g; for (let k = 0; k < 5; k++) { const M = lean(cur.pts); if (!M) break; const pts = agree(M, 25); if (pts.length <= cur.pts.length) break; cur = { M, pts }; } if (cur.pts.length > top.pts.length) top = cur; }
+  const { M: bt, pts: bs } = top, best = bs.length, turn = Math.abs(bt[0] * bt[4] - bt[1] * bt[3]);
   // 4 x 4 grid over the crop: cells with agreeing points / cells that have any points
   const cell = (x, y) => Math.min(3, Math.floor((x / a.w) * 4)) * 4 + Math.min(3, Math.floor((y / a.h) * 4)), any = new Map(); for (let i = 0; i < a.n; i++) { const c = cell(a.xy[2 * i], a.xy[2 * i + 1]); any.set(c, (any.get(c) || 0) + 1); }
-  const hit = new Set(bs.map((e) => cell(e[0], e[1]))), full = [...any].filter(([, k]) => k >= 3).length || 1;
-  return { n: best, cover: Math.min(1, hit.size / full), area: Math.min(1, (bz * bz * a.w * a.h) / (b.w * b.h)), tint: a.rgb && b.rgb && best >= 8 ? tint(a, b, bt) : null };
+  const hit = new Set(bs.map((e) => cell(e[0], e[1]))), full = [...any].filter(([c, k]) => k >= 3 && !a.burnt?.has(c)).length || 1;
+  return { n: best, cover: Math.min(1, hit.size / full), area: Math.min(1, (turn * a.w * a.h * Math.sqrt(Math.max(a.w / a.h, a.h / a.w))) / (b.w * b.h)), tint: a.rgb && b.rgb && best >= 8 ? tint(a, b, bt) : null };
 }
 /** Are the colours of the two pictures different where they show the same drawing? A lamp or a phone camera multiplies red, green and blue by
  *  one factor each over the whole picture, so the best three factors are taken out first; what stays is a difference in the print itself.
- *  -> {left: median distance that stays (a/b plane of Lab), gain: how uneven the factors are, 1 = no colour cast}. */
-function tint(a, b, [A, B, tx, ty]) {
+ *  -> {left: median distance that stays (a/b plane of Lab), gain: how uneven the factors are, 1 = no colour cast, off: how far green strays from midway
+ *  between red and blue; daylight against a bulb keeps it near 0}. */
+function tint(a, b, [A, B, tx, C, E, ty]) {
   const lin = (v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; }, f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
   const at = (p, x, y, r) => { const s = [0, 0, 0]; let n = 0; for (let v = Math.round(y - r); v <= y + r; v++) for (let u = Math.round(x - r); u <= x + r; u++) { if (u < 0 || v < 0 || u >= p.w || v >= p.h) return null; const k = (v * p.w + u) * 4; for (let c = 0; c < 3; c++) s[c] += p.rgb[k + c]; n++; } return s.map((v) => lin(v / n)); };
   const ab = ([R, G, U]) => { const X = f((0.4124 * R + 0.3576 * G + 0.1805 * U) / 0.9505), Y = f(0.2126 * R + 0.7152 * G + 0.0722 * U), Z = f((0.0193 * R + 0.1192 * G + 0.9505 * U) / 1.089); return [500 * (X - Y), 200 * (Y - Z)]; };
-  const z = Math.hypot(A, B), P = []; for (let i = 2; i < 14; i++) for (let j = 2; j < 14; j++) { const x = (a.w * (i + 0.5)) / 16, y = (a.h * (j + 0.5)) / 16, p = at(a, x, y, 3), q = at(b, A * x - B * y + tx, B * x + A * y + ty, Math.max(1, 3 * z)); if (p && q) P.push([p, q]); }
+  const z = Math.sqrt(Math.abs(A * E - B * C)), P = []; for (let i = 2; i < 14; i++) for (let j = 2; j < 14; j++) { const x = (a.w * (i + 0.5)) / 16, y = (a.h * (j + 0.5)) / 16, p = at(a, x, y, 3), q = at(b, A * x + B * y + tx, C * x + E * y + ty, Math.max(1, 3 * z)); if (p && q) P.push([p, q]); }
   if (P.length < 40) return null; const g = [0, 1, 2].map((c) => { const r = P.map(([p, q]) => (p[c] + 0.01) / (q[c] + 0.01)).sort((x, y) => x - y); return r[r.length >> 1]; });
-  const D = P.map(([p, q]) => { const u = ab(p), v = ab(q.map((e, c) => e * g[c])); return Math.hypot(u[0] - v[0], u[1] - v[1]); }).sort((x, y) => x - y); return { left: D[D.length >> 1], gain: Math.max(...g) / Math.min(...g) };
+  const D = P.map(([p, q]) => { const u = ab(p), v = ab(q.map((e, c) => e * g[c])); return Math.hypot(u[0] - v[0], u[1] - v[1]); }).sort((x, y) => x - y); return { left: D[D.length >> 1], gain: Math.max(...g) / Math.min(...g), off: Math.abs(Math.log(g[1]) - (Math.log(g[0]) + Math.log(g[2])) / 2) };
 }
 
 // ---------- barcode on a box (EAN-13, the kind every Japanese product carries)

@@ -96,3 +96,17 @@ table .src { min-height:38px; padding:2px 0; }
 .g-down td { background:#e4efe8; } .k-down { background:#fff; color:#17512e; box-shadow:inset 0 0 0 2px #9cc4ab; }
 .kind .from { flex-basis:100%; margin-top:4px; padding-top:6px; border-top:1px solid #0002; line-height:1.5; }
 .tip { padding:4px 14px 8px; color:#6b665c; font-size:15px; }
+
+/* worth a look whatever the price says */
+.special { margin:8px 10px 0; padding:10px 12px; border-radius:12px; background:#4a1d6b; color:#fff; font-size:17px; } .special b { font-size:20px; } .special ul { margin:4px 0 0; padding-left:20px; }
+.chip.star { background:#4a1d6b; color:#fff; white-space:nowrap; } .g-look td { background:#e6d9f2; }
+/* the owner's four signs */
+.sigs { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:4px 10px 8px; }
+.sig { display:flex; flex-direction:column; background:#fff; border:2px solid var(--line); border-radius:12px; padding:8px 10px; min-width:0; } .sig span { font-size:15px; color:var(--mute); } .sig b { font-size:22px; line-height:1.25; } .sig small { font-size:14px; color:var(--mute); } .sig em { font-style:normal; font-weight:700; font-size:15px; margin-top:auto; padding-top:4px; color:var(--mute); }
+.sig.up { border-color:#d98a7e; } .sig.up em { color:var(--red); } .sig.dn { border-color:#9cc4ab; } .sig.dn em { color:var(--green); }
+.clash { margin:0 10px 8px; padding:9px 12px; border-radius:12px; background:var(--gold); border:2px solid var(--goldline); font-weight:600; font-size:16px; }
+.story mark { display:inline-block; border-radius:8px; padding:3px 10px; font-size:19px; font-weight:800; } .story .few { background:var(--red); color:#fff; } .story .many { background:#e4efe8; color:#17512e; } .story p { margin:6px 0 0; } .story li { margin:4px 0; } .story .said { font-size:15px; color:var(--mute); border-top:1px solid var(--line); padding-top:6px; }
+a.src.in { display:inline-flex; width:auto; min-height:40px; padding:0 4px; }
+/* striking out listings of something else */
+.cutask { padding:8px 10px 0; } .cutask .icon { width:100%; } .cutbar { position:sticky; top:68px; z-index:15; display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--gold); border-block:2px solid var(--goldline); font-weight:700; font-size:16px; } .cutbar span { flex:1; } .cutbar .done { background:var(--blue); color:#fff; }
+button.cell { padding:0 0 6px; min-width:0; } .cell em { position:absolute; left:0; right:0; top:0; padding:5px 0; background:rgba(179,38,30,.92); color:#fff; font-style:normal; font-size:13px; font-weight:700; }

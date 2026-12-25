@@ -1,6 +1,6 @@
 // Screens: home -> photo with boxes -> table -> one item. Back walks the same path in reverse.
-import { lens, mercari, yahoo, shopPrice, inYen } from "./sources.js";
-import { lookup, siteRank, isYen, shopPage, pickLine, bucket, judge, seen, rivals } from "./engine.js";
+import { lens, mercari, yahoo, shopPrice, inYen, rested, silent } from "./sources.js";
+import { lookup, siteRank, isYen, shopPage, pickLine, judge, seen, rivals, shopOf, special, signals, clash, without, story, storyQuery, storyless } from "./engine.js";
 
 const COLORS = ["#1a73e8", "#1e8e3e", "#e8710a", "#a142f4", "#d93025", "#00838f", "#c2185b", "#6d4c41", "#3949ab", "#7c8500", "#ad1457", "#00695c"];
 const color = (i) => i < COLORS.length ? COLORS[i] : `hsl(${(i * 137.5) % 360} 70% 38%)`;
@@ -12,7 +12,7 @@ const HOT = 2000; // the first versions wrote their own 3,000 whenever the setti
 if (!localStorage.getItem("hot2")) { if (localStorage.getItem("hot") === "3000") localStorage.removeItem("hot"); localStorage.setItem("hot2", "1"); }
 const yen = (n) => `¥${Math.round(n).toLocaleString("en-US")}`, thb = (n) => `฿${Math.round(n * S.rate).toLocaleString("en-US")}`;
 
-let env, root, img = null, boxes = [], spare = [], codes = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, scanning = false, note = "", detecting = false;
+let env, root, img = null, boxes = [], spare = [], codes = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, scanning = false, note = "", detecting = false, cut = false;
 
 // ---------- background workers: one finds items, the others compare pictures
 function pool(n) {
@@ -73,9 +73,21 @@ async function searchAll() {
   rows = list.map((b, i) => ({ i, b, jan: janOf(b), state: "รอคิว…", done: false, r: null, thumb: "" })); go("table");
   await Promise.all(rows.map(async (row) => { row.thumb = await dataUrl(await crop(row.b, 240, 0.8)); }));
   draw(); if (rows.some((r) => !r.done)) await lanes(rows, 5, (row) => one(row, me));
+  // makers and news are asked once the item has a name; many items or a nearly spent allowance leave that to a button on the item's page
+  const tales = me === scanId && storyAuto(rows.length) ? Promise.all(rows.map((row) => tell(row, me))) : null;
   // a slow line drops a page now and then: ask once more for what is missing (what did arrive is remembered, and Lens is not asked again)
-  const miss = rows.filter((r) => (r.keep || r.r?.via === "jan") && r.r?.errs?.length); if (miss.length && me === scanId) { await new Promise((r) => setTimeout(r, 1500)); miss.forEach((r) => { r.done = false; r.again = true; r.state = "ขอข้อมูลที่ยังขาด…"; }); draw(); await lanes(miss, 3, (row) => one(row, me)); }
-  if (me !== scanId) return; scanning = false; draw(); save(); refreshQuota();
+  for (let k = 0; k < 2 && me === scanId; k++) {
+    const miss = rows.filter((r) => (r.keep || r.r?.via === "jan") && r.r?.errs?.length); if (!miss.length || (k && miss.every((r) => r.r.errs.every((e) => silent(e.site))))) break;
+    await new Promise((r) => setTimeout(r, k ? 8000 : 1500)); rested(); miss.forEach((r) => { r.done = false; r.again = true; r.state = "ขอข้อมูลที่ยังขาด…"; }); draw(); await lanes(miss, 2, (row) => one(row, me));
+  }
+  await tales; if (me !== scanId) return; scanning = false; draw(); save(); refreshQuota();
+}
+const storyAuto = (n) => n <= 5 && !(quota && quota.left < 30);
+/** What makers, news and official shops say about it: one search of the monthly allowance. */
+async function tell(row, me) {
+  const r = row.r; if (!r || r.status === undefined || (row.story && row.story.no !== "err")) return; if (storyless(r)) { row.story = { no: "wide" }; return draw(); }
+  const t = (row.story = { no: "wait" }); draw(); let got; try { got = story(r, await lens.web(storyQuery(r), S.key)); } catch (e) { got = { no: "err", msg: e.message }; }
+  if (me === scanId && row.story === t) { row.story = got; draw(); }
 }
 async function lanes(list, n, fn) { let at = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (at < list.length) await fn(list[at++]); })); }
 async function one(row, me, query = "") {
@@ -83,14 +95,14 @@ async function one(row, me, query = "") {
   try {
     const [blob, small] = await Promise.all([crop(row.b, 1000), crop(row.b, 400, 0.85)]);
     const r = await lookup({ blob, small, key: S.key, cmp, query, jan: row.jan, deep: rows.length < 5, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live() && !row.again) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
-    if (!live()) return; if (query) r.lens = row.keep || []; row.r = r; if (r.via && r.via !== "jan") row.keep = r.lens;
+    if (!live()) return; if (query) r.lens = row.keep || []; row.r = row.no?.length ? without(r, row.no) : r; if (r.via && r.via !== "jan") row.keep = r.lens;
   } catch (e) { if (!live()) return; row.r = { status: "none", title: "", list: [], lens: [], errs: [{ message: `ค้นไม่สำเร็จ (APP ${String(e.message).slice(0, 60)})` }] }; }
   row.done = true; draw();
 }
 const refreshQuota = () => S.key && lens.quota(S.key).then((q) => { quota = q; draw(); }, () => {});
 
 // last table survives when Android closes the app behind an opened web page
-const save = () => { try { localStorage.setItem("last", JSON.stringify({ t: Date.now(), ver: 3, rows: rows.map((r) => ({ i: r.i, done: true, thumb: r.thumb, b: r.b, r: { ...r.r, list: r.r.list.slice(0, 150), lens: r.r.lens.slice(0, 40) } })) })); } catch { localStorage.removeItem("last"); } };
+const save = (full = true) => { try { localStorage.setItem("last", JSON.stringify({ t: Date.now(), ver: 3, rows: rows.map((r) => ({ i: r.i, done: true, thumb: r.thumb, b: r.b, no: r.no, story: r.story?.no === "wait" ? null : r.story, r: { ...r.r, list: r.r.list.slice(0, 150), lens: r.r.lens.slice(0, 40), base: full ? r.r.base : undefined } })) })); } catch { if (full) save(false); else localStorage.removeItem("last"); } };
 function restore() { try { const l = JSON.parse(localStorage.getItem("last")); if (l?.ver === 3 && Date.now() - l.t < 30 * 60e3 && l.rows.length) { rows = l.rows; img = null; screen = "table"; return true; } } catch { /* a damaged copy is only a lost convenience */ } return false; }
 
 // ---------- navigation
@@ -98,6 +110,7 @@ function go(s) { screen = s; draw(); if (s !== "table") scrollTo(0, 0); }
 let tableY = 0;
 /** true = handled inside the app, false = already at the first screen */
 function back() {
+  if (screen === "item" && cut) { cut = false; draw(); return true; }
   if (screen === "item") { screen = "table"; draw(); scrollTo(0, tableY); return true; }
   if (screen === "settings") { go(img ? "photo" : "home"); return true; }
   if (screen === "photo" && sel >= 0) { sel = -1; draw(); return true; }
@@ -118,7 +131,7 @@ const VIEW = {
     <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => ({ b, i })).sort((p, q) => q.b.w * q.b.h - p.b.w * p.b.h).map(({ b, i }) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
     <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ ชิ้นไหนไม่มีกรอบ แตะที่ของได้เลย" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
     <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>
-    <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตา${boxes.some(janOf) ? "ไม่เกิน" : ""} ${n || 1} จากที่เหลือ ${quota.left}</div>` : ""}</div></div>`;
+    <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตาไม่เกิน ${(n || 1) * (storyAuto(n) ? 2 : 1)} จากที่เหลือ ${quota.left}<br>${storyAuto(n) ? "ค้นราคาและประวัติ" : "ค้นราคาอย่างเดียว ประวัติกดค้นทีหลังได้"}</div>` : ""}</div></div>`;
   },
   table: () => {
     const left = rows.filter((r) => !r.done).length, k = img ? fit(innerWidth - 20, innerHeight * 0.26) : 0, errs = [...new Set(rows.flatMap((r) => (r.r?.errs || []).map((e) => e.message)))];
@@ -151,7 +164,7 @@ const LINE = (l) => ({ "ねんどろいどぷち": "Nendoroid Petit", "ねんど
 /** Why the app shows this price: [a few words for the table, a sentence for the item's own page]. */
 const WHY = {
   same: ["รูปตรง", "รูปในประกาศตรงกับของชิ้นนี้"],
-  look: ["หน้าตาเหมือนกัน", "Google Lens ชี้ว่าของในประกาศหน้าตาเหมือนชิ้นนี้"],
+  look: ["หน้าตาคล้ายกัน", "Google Lens ชี้ว่าของในประกาศคล้ายชิ้นนี้ แต่แอปเทียบรูปแล้วยังยืนยันไม่ได้ว่าเป็นอันเดียวกัน"],
   sister: ["ชุดเดียวกัน อาจคนละตัวละคร", "ของในประกาศเป็นชุดเดียวกัน แต่อาจเป็นคนละตัวละคร"],
   group: ["อยู่ในรูปรวม", "เจอชิ้นนี้ในรูปประกาศที่มีของหลายชิ้น ราคาอาจรวมชิ้นอื่นด้วย"],
   kinds: ["ลายเดียวกัน", "ลายเดียวกันนี้ทำขายเป็นของหลายแบบ ราคาจึงต่างกัน"],
@@ -162,12 +175,12 @@ const WHY = {
   site: ["ราคาจากร้านอื่น", "ไม่พบใน Mercari และ Yahoo จึงใช้ราคาจากร้านอื่นที่ Google Lens เจอ"],
   shop: ["ร้านอื่น รูปตรง", "ร้านอื่นตั้งราคานี้ให้ของที่รูปตรงกับชิ้นนี้ แต่อาจเป็นราคาตอนวางขายใหม่ ไม่ใช่ราคาที่ขายต่อได้"],
   toss: ["ยังไม่แน่ว่าเป็นของแบบไหน", "ลายนี้มีขายหลายแบบ เช่น เข็มกลัดหรือสแตนดี้ แอปยังแยกไม่ออก จึงบอกได้แค่ช่วงราคา"] };
-const FACT = { last: "รางวัลพิเศษสำหรับคนที่จับฉลากใบสุดท้าย", kuji: "ของรางวัลจากการจับฉลาก (Kuji)", prize: "ของรางวัลจากตู้คีบ", gacha: "มาจากตู้กาชาปอง", order: "ผลิตตามยอดสั่งจองเท่านั้น", event: "ขายเฉพาะในงานอีเวนต์", shop: "ขายเฉพาะบางร้าน", collab: "สินค้าคอลแลบ มีขายแค่ช่วงหนึ่ง", limited: "ผู้ขายหลายคนระบุว่าเป็นของลิมิเต็ด", free: "ของแจก ไม่มีวางขายทั่วไป", bonus: "ของแถมจากสินค้าอื่น", year: "ของที่ระลึกครบรอบ", random: "ขายแบบสุ่มลาย ลายที่คนชอบมักแพงกว่า" };
+const FACT = { last: "รางวัลพิเศษสำหรับคนที่จับฉลากใบสุดท้าย", kuji: "ของรางวัลจากการจับฉลาก (Kuji)", prize: "ของรางวัลจากตู้คีบ", gacha: "มาจากตู้กาชาปอง", order: "ผลิตตามยอดสั่งจองเท่านั้น", event: "ขายเฉพาะในงานอีเวนต์", shop: "ขายเฉพาะบางร้าน", collab: "สินค้าคอลแลบ มีขายแค่ช่วงหนึ่ง", limited: "ของลิมิเต็ด", free: "ของแจก ไม่มีวางขายทั่วไป", bonus: "ของแถมจากสินค้าอื่น", year: "ของที่ระลึกครบรอบ", random: "ขายแบบสุ่มลาย ลายที่คนชอบมักแพงกว่า" };
 /** A short background and what the market looks like now, only from words and numbers in the listings themselves. */
 function aboutHtml(r) {
   if (r.unknown) return `<div class="about">Google Lens เจอแต่ของคนละอย่าง จึงไม่เดาราคาให้ ลองถ่ายด้านหน้าให้ชัด ไม่มีแสงสะท้อน แล้วค้นใหม่</div>`;
   if (r.status === "none") return nextHtml(r);
-  const j = judge(r, S.hot), n = onSale(r), all = n + (r.saleN?.name || 0), lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, out = (r.about || []).slice(0, 2).map((k) => FACT[k]);
+  const j = judge(r, S.hot), lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, out = [];
   if (r.via === "jan" && r.why !== "same") out.unshift("รู้ว่าเป็นอะไรจากบาร์โค้ดบนกล่อง");
   if (r.status !== "sale") {
     if (r.sale && r.saleFrom !== "name" && r.sale.price < 0.8 * (r.unsure ? r.q1 : r.price)) out.push(`ตอนนี้มีคนขายถูกกว่าราคาที่เคยขายได้`);
@@ -178,7 +191,6 @@ function aboutHtml(r) {
   }
   if (r.past) out.push(`เคยมีขายได้ ${yen(r.past.price)} แต่ตอนนี้มีคนขายอยู่ราว ${yen(r.sale?.price || r.price)} อาจเป็นคนละรุ่นหรือขายรวม ${ext(r.past.url, "ดูประกาศนั้น")}`);
   if (r.why === "group" || (r.status === "none" && lots(r).length)) out.push("เจอแต่ประกาศที่ขายรวมหลายชิ้น");
-  out.push(all > 14 ? `มีคนขายอยู่เยอะ (${n ? `แบบเดียวกัน ${n}` : ""}${n && all > n ? ", " : ""}${all > n ? `ชื่อคล้าย ${all - n}` : ""} ชิ้น)` : n ? "" : "ตอนนี้ไม่พบคนขายแบบเดียวกัน");
   const why = r.why && WHY[r.why] ? `<b>เจอราคานี้เพราะ</b> ${r.via === "jan" && r.why === "same" ? "เลขบาร์โค้ดบนกล่องตรงกับที่ผู้ขายเขียนไว้ในประกาศ" : WHY[r.why][1]}` : "", facts = out.filter(Boolean);
   return `<div class="about">${why}${facts.length ? `<ul>${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}</div>${nextHtml(r)}`;
 }
@@ -222,45 +234,46 @@ function priceHtml(r, full = false) {
 const goHtml = (r) => { const x = r.next?.[0], m = x && r.lens[x.n]; return m ? `<div class="sub">ไม่เจอตัวตรง ${ext(m.link, `ดูต่อที่ ${esc(siteName(m))}`)}</div>` : ""; };
 /** Only listings of the very item get a bold price; the cheapest one that merely shares the name is said to be just that. */
 const saleHtml = (r) => !r.sale ? `<div class="none">ไม่พบ</div>` : r.saleFrom === "name" ? `<div class="none">ไม่พบ</div><button class="src" data-src="#sale">ชื่อคล้าย ≈${yen(r.sale.price)}</button>`
-  : `<div class="yen">${yen(r.sale.price)}</div><div class="thb">${thb(r.sale.price)}</div><button class="src" data-src="#sale">${r.saleSure ? "รูปตรง" : "เหมือนกัน"}</button>`;
+  : `<div class="yen">${yen(r.sale.price)}</div><div class="thb">${thb(r.sale.price)}</div><button class="src" data-src="#sale">${r.saleSure ? "รูปตรง" : r.sale.pts >= 8 ? "เหมือนกัน" : "คล้ายกัน"}</button>`;
 const countHtml = (r) => { const n = onSale(r), k = r.saleN || {}; return `${n ? `<div class="cnt">${n}</div>` : `<div class="none">ไม่พบ</div>`}${k.name ? `<div class="sub">ชื่อคล้าย ${k.name}</div>` : ""}`; };
 /** Which way an unsettled item points. */
 const LEAN = { high: "มีแววแพง ดูเอง", mid: "ก้ำกึ่ง ดูเอง", low: "อาจถูก ดูเอง" };
 /** Why the app will not call it dear or cheap: [a few words for the table, a sentence for the item's own page]. */
 const CHECK = { once: ["ขายได้แค่ครั้งเดียว", "เจอว่าขายได้แค่ครั้งเดียว ยังยืนยันราคาไม่ได้"], offer: ["มีแต่คนตั้งขาย", "มีคนตั้งขายราคานี้ แต่ยังไม่พบว่าขายได้จริง"], cheaper: ["ตอนนี้มีถูกกว่า", "เคยขายได้แพง แต่ตอนนี้มีคนขายถูกกว่ามาก"], mixed: ["มีทั้งถูกและแพง", "แต่ละครั้งขายได้ทั้งถูกและแพง"], parcel: ["ขายเป็นชุดได้แพง", "ขายเดี่ยวถูก แต่ชุดที่มีชิ้นนี้ขายได้แพง"], lack: ["ข้อมูลยังไม่ครบ", "บางเว็บยังไม่ตอบ ราคานี้จึงยังไม่ครบ กดลองใหม่ได้ที่หน้าตาราง"], kinds: ["", "ลายเดียวกันมีขายหลายแบบ ราคาต่างกันมาก"], lines: ["", "ต้องเลือกก่อนว่าเป็นรุ่นไหน ราคาต่างกันมาก"] };
 /** Dear things first, then those the app cannot vouch for, then the ordinary ones. Another sort order shows one plain list. */
-const GROUP = [["high", () => `น่าจะแพง <small>${yen(S.hot)} ขึ้นไป (${thb(S.hot)})</small>`], ["up", () => "มีแววแพง <small>ยังไม่ยืนยัน เทียบรูปก่อน</small>"], ["check", () => "ต้องดูเอง <small>ยังยืนยันไม่ได้ แตะดูต่อ</small>"], ["down", () => "มีแววถูก <small>ยังไม่ยืนยัน มีเวลาค่อยดู</small>"], ["low", () => `น่าจะถูก ข้ามได้ <small>ต่ำกว่า ${yen(S.hot)}</small>`], ["wait", () => "กำลังค้น"]];
+const GROUP = [["high", () => `น่าจะแพง <small>${yen(S.hot)} ขึ้นไป (${thb(S.hot)})</small>`], ["up", () => "มีแววแพง <small>ยังไม่ยืนยัน เทียบรูปก่อน</small>"], ["check", () => "ต้องดูเอง <small>ยังยืนยันไม่ได้ แตะดูต่อ</small>"], ["look", () => "ราคาดูถูก แต่ควรเปิดดู <small>มีโอกาสแพง</small>"], ["down", () => "มีแววถูก <small>ยังไม่ยืนยัน มีเวลาค่อยดู</small>"], ["low", () => `น่าจะถูก <small>เหลือแค่ดูว่าในไทยขายได้ไหม</small>`], ["wait", () => "กำลังค้น"]];
+/** Its own group for what looks cheap but may not be, so it is never passed over among the cheap ones. */
+const groupOf = (x) => { if (!x.done) return "wait"; const k = judge(x.r, S.hot).k; return (k === "low" || k === "down") && special(x.r, S.hot, x.story).length ? "look" : k; };
 function bodyHtml() {
   const l = sorted(); if (scanning && !sort.tap) return l.map((x) => rowHtml(x)).join(""); if (sort.by !== "price" || sort.dir > 0) return l.map((x) => rowHtml(x)).join("");
-  return GROUP.map(([k, t]) => { const g = l.filter((x) => (x.done ? bucket(x.r, S.hot) : "wait") === k); return g.length ? `<tr class="group g-${k}"><td colspan="4">${t()} <b>${g.length}</b></td></tr>${g.map((x) => rowHtml(x, k === "low")).join("")}` : ""; }).join("");
+  return GROUP.map(([k, t]) => { const g = l.filter((x) => groupOf(x) === k); return g.length ? `<tr class="group g-${k}"><td colspan="4">${t()} <b>${g.length}</b></td></tr>${g.map((x) => rowHtml(x, k === "low")).join("")}` : ""; }).join("");
 }
 function rowHtml(row, mini = false) {
-  const r = row.r, c = color(row.i), busy = row.done ? "" : `<div class="wait">${r?.price ? "กำลังหา ราคายังเปลี่ยนได้" : esc(row.state)}</div>`, j = row.done ? judge(r, S.hot) : null, chip = j && (scanning || (j.k === "check" && j.lean && j.by !== "lack")) ? `<div class="chip k-${j.k}${j.k === "check" && j.by !== "lack" ? " l-" + j.lean : ""}">${j.k === "check" ? (j.by !== "lack" && LEAN[j.lean]) || "ต้องดูเอง" : { high: "น่าจะแพง", up: "มีแววแพง", down: "มีแววถูก", low: "น่าจะถูก" }[j.k]}</div>` : "";
-  return `<tr class="item${row.done ? "" : " soft"}${r && row.done && bucket(r, S.hot) === "high" ? " hot" : ""}${mini ? " brief" : ""}" data-row="${row.i}" tabindex="0" aria-label="ชิ้นที่ ${row.i + 1}"><td><div class="pic" style="--c:${c}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}<i>${row.i + 1}</i></div></td>
-    <td class="num">${chip}${r ? (r.status === "none" && !row.done ? "" : priceHtml(r)) : ""}${r && row.done && !mini ? `<div class="sub from">${noteShort(r)}</div>` : ""}${busy}</td><td class="num sale">${r && (row.done || r.sale) ? saleHtml(r) : ""}</td><td class="num">${r && row.done ? countHtml(r) : ""}</td></tr>`;
+  const r = row.r, c = color(row.i), busy = row.done ? "" : `<div class="wait">${r?.price ? "กำลังหา ราคายังเปลี่ยนได้" : esc(row.state)}</div>`, j = row.done ? judge(r, S.hot) : null, chip = j && (scanning || (j.k === "check" && j.lean && j.by !== "lack")) ? `<div class="chip k-${j.k}${j.k === "check" && j.by !== "lack" ? " l-" + j.lean : ""}">${j.k === "check" ? (j.by !== "lack" && LEAN[j.lean]) || "ต้องดูเอง" : { high: "น่าจะแพง", up: "มีแววแพง", down: "มีแววถูก", low: "น่าจะถูก" }[j.k]}</div>` : "", sp = j ? special(r, S.hot, row.story) : [];
+  return `<tr class="item${row.done ? "" : " soft"}${row.done && j.k === "high" ? " hot" : ""}${mini ? " brief" : ""}" data-row="${row.i}" tabindex="0" aria-label="ชิ้นที่ ${row.i + 1}"><td><div class="pic" style="--c:${c}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}<i>${row.i + 1}</i></div></td>
+    <td class="num">${sp.length ? `<div class="chip star">★ ควรดูเป็นพิเศษ</div><div class="sub why">${SPECIAL[sp[0].k](sp[0])[0]}</div>` : ""}${chip}${r ? (r.status === "none" && !row.done ? "" : priceHtml(r)) : ""}${r && row.done && !mini ? `<div class="sub from">${noteShort(r)}</div>` : ""}${busy}</td><td class="num sale">${r && (row.done || r.sale) ? saleHtml(r) : ""}</td><td class="num">${r && row.done ? countHtml(r) : ""}</td></tr>`;
 }
 // shop names in Latin letters; anything not listed shows its web address
 const NAMES = [[/fleamarket|フリマ/i, "Yahoo Flea Market"], [/mercari|メルカリ/i, "Mercari"], [/yahoo|ヤフオク/i, "Yahoo Japan"], [/suruga|駿河屋/i, "Suruga-ya"], [/fril|rakuma|ラクマ/i, "Rakuma"], [/lashinbang|らしんばん/i, "Lashinbang"], [/mandarake|まんだらけ/i, "Mandarake"], [/hardoff|netmall|ハードオフ|オフモール/i, "Hard Off"], [/bookoff|ブックオフ/i, "Book Off"], [/aucfree|オークフリー/i, "Aucfree"], [/amiami|あみあみ/i, "AmiAmi"], [/animate|アニメイト/i, "Animate"], [/amazon/i, "Amazon"], [/ebay/i, "eBay"], [/toranoana|とらのあな/i, "Toranoana"], [/melonbooks/i, "Melonbooks"]];
 const siteName = (m) => { const s = `${m.site} ${m.link}`; for (const [re, n] of NAMES) if (re.test(s)) return n; if (!/[^\x00-\x7f]/.test(m.site) && m.site) return m.site; try { return new URL(m.link).hostname.replace(/^www\./, ""); } catch { return m.site; } };
 const SRC = { mercari: "Mercari", yahoo: "Yahoo Japan" };
 /** Listings the way Mercari shows them: picture and price, red = sold, green = still on offer. A tap opens the post. */
-const cell = (i) => `<a class="cell ${i.sold ? "real" : "green"}" href="${web(i.url)}" target="_blank" rel="noreferrer noopener" title="${esc(i.name)}"><span class="ph">${i.thumb ? `<img src="${web(i.thumb)}" loading="lazy" alt="${esc(i.name)}">` : ""}</span><b>${yen(i.price)}</b><small>${thb(i.price)} ${i.src === "yahoo" ? "Yahoo" : "Mercari"}</small>${i.lot ? `<i>${i.pcs ? `รวม ${i.pcs} ชิ้น` : "ขายรวม"}${i.pts >= 8 ? "" : " ชื่อตรง"}</i>` : i.sure ? `<i>รูปตรง</i>` : i.look ? `<i>เหมือนกัน</i>` : i.recolor ? `<i>คนละสี</i>` : i.pts >= 8 ? `<i>เป็นชุดหรือแบบอื่น</i>` : ""}</a>`;
-const near = (i) => (i.sure || i.look ? 0 : i.pts >= 8 ? 1 : 2);
+const cell = (i) => `<${cut ? `button data-no="${esc(i.url)}" aria-label="ตัดออก ${esc(i.name)}"` : `a href="${web(i.url)}" target="_blank" rel="noreferrer noopener" title="${esc(i.name)}"`} class="cell ${i.sold ? "real" : "green"}"><span class="ph">${i.thumb ? `<img src="${web(i.thumb)}" loading="lazy" alt="${esc(i.name)}">` : ""}</span><b>${yen(i.price)}</b><small>${thb(i.price)} ${i.src === "yahoo" ? "Yahoo" : "Mercari"}</small>${i.lot ? `<i>${i.pcs ? `รวม ${i.pcs} ชิ้น` : "ขายรวม"}${i.pts >= 8 ? "" : " ชื่อตรง"}</i>` : i.sure ? `<i>รูปตรง</i>` : i.look ? `<i>${i.pts >= 8 ? "เหมือนกัน" : "คล้ายกัน"}</i>` : i.alike ? `<i>คล้าย อาจคนละแบบ</i>` : i.recolor ? `<i>คนละสี</i>` : i.pts >= 8 ? `<i>เป็นชุดหรือแบบอื่น</i>` : ""}${cut ? `<em>ไม่ใช่ชิ้นนี้ ✕</em>` : ""}</${cut ? "button" : "a"}>`;
+const near = (i) => (i.sure || i.look ? 0 : i.pts >= 8 ? 1 : i.alike ? 1.5 : 2);
 const lots = (r) => r.list.filter((i) => i.lot);
 function grid(id, title, list, count, n = 45) {
   if (!list.length) return ""; const a = list.filter((i) => near(i) < 1), b = list.filter((i) => near(i) > 0).sort((x, y) => near(x) - near(y)), p = (a.length ? a : b).map((i) => i.price).sort((x, y) => x - y), lo = p[Math.floor((p.length - 1) * 0.25)], hi = p[Math.ceil((p.length - 1) * 0.75)];
-  return `<h2 id="${id}">${title}${count ? ` ${count} ชิ้น` : ""} <small>${a.length ? "แบบเดียวกัน" : "ชื่อคล้ายกัน"}${p.length > 2 ? "ส่วนใหญ่" : ""} ${yen(lo)}${hi > lo ? ` ถึง ${yen(hi)}` : ""}</small></h2>${a.length ? `<div class="grid">${a.map(cell).join("")}</div>` : ""}${b.length ? `${a.length ? `<h3>ชื่อคล้ายกัน อาจไม่ใช่ชิ้นนี้</h3>` : ""}<div class="grid">${b.slice(0, n).map(cell).join("")}</div>` : ""}`;
+  return `<h2 id="${id}">${title}${count ? ` ${count} ชิ้น` : ""} <small>${a.some((i) => i.sure || i.pts >= 8) ? "แบบเดียวกัน" : a.length ? "หน้าตาคล้ายกัน" : "ชื่อคล้ายกัน"}${p.length > 2 ? "ส่วนใหญ่" : ""} ${yen(lo)}${hi > lo ? ` ถึง ${yen(hi)}` : ""}</small></h2>${a.length ? `<div class="grid">${a.map(cell).join("")}</div>` : ""}${b.length ? `${a.length ? `<h3>ชื่อคล้ายกัน อาจไม่ใช่ชิ้นนี้</h3>` : ""}<div class="grid">${b.slice(0, n).map(cell).join("")}</div>` : ""}`;
 }
-/** The three answers the owner sorts by: dear, not settled, cheap. */
 /** Where the answer comes from, in counts, so the owner can weigh it. */
 function noteHtml(r) {
-  const s = seen(r, S.hot), at = (x) => x.down ? `${x.name} ยังไม่ตอบ` : !x.n ? `${x.name} ไม่เจอ` : s.exact ? `${x.name} เจอ${x.n < 2 ? "แค่" : ""} ${x.n} รายการ (${[x.sold && `ขายแล้ว ${x.sold}`, x.sale && `ยังขายอยู่ ${x.sale}`].filter(Boolean).join(" ")})` : `${x.name} เจอ ${x.n} รายการ`;
-  return `<span class="from">${s.exact ? "ค้นหาชิ้นนี้" : "ไม่เจอชิ้นที่รูปตรง ค้นจากชื่อคล้าย"}<br>${s.sites.map(at).join("<br>")}${s.n > 1 ? `<br>${!s.dear ? `ทุกรายการต่ำกว่า ${yen(S.hot)}` : s.dear === s.n ? `ทุกรายการ ${yen(S.hot)} ขึ้นไป` : `ราคา ${yen(S.hot)} ขึ้นไป ${s.dear} รายการ ต่ำกว่านั้น ${s.n - s.dear} รายการ`}` : ""}</span>`;
+  const s = seen(r, S.hot), at = (x) => x.down && !x.n ? `${x.name} ยังไม่ตอบ` : !x.n ? `${x.name} ไม่เจอ` : s.exact ? `${x.name} เจอ${x.n < 2 ? "แค่" : ""} ${x.n} รายการ (${[x.sold && `ขายแล้ว ${x.sold}`, x.sale && `ยังขายอยู่ ${x.sale}`].filter(Boolean).join(" ")})` : `${x.name} เจอ ${x.n} รายการ`, more = (x) => (x.down && x.n ? " อาจยังไม่ครบ" : "");
+  return `<span class="from">${s.exact ? "ค้นหาชิ้นนี้" : "ไม่เจอชิ้นที่รูปตรง ค้นจากชื่อคล้าย"}<br>${s.sites.map((x) => at(x) + more(x)).join("<br>")}${s.n > 1 ? `<br>${!s.dear ? `ทุกรายการต่ำกว่า ${yen(S.hot)}` : s.dear === s.n ? `ทุกรายการ ${yen(S.hot)} ขึ้นไป` : `ราคา ${yen(S.hot)} ขึ้นไป ${s.dear} รายการ ต่ำกว่านั้น ${s.n - s.dear} รายการ`}` : ""}</span>`;
 }
 /** The same in a few words for the table. */
 const noteShort = (r) => { const s = seen(r, S.hot); return !s.n ? "" : s.exact ? `${s.sites.filter((x) => x.n).map((x) => `${x.name} เจอ${x.n < 2 ? "แค่" : ""} ${x.n}`).join(" ")} รายการ` : "เจอแค่ชื่อคล้าย"; };
-function kindHtml(r) {
-  const j = judge(r, S.hot), t = { high: ["น่าจะแพง", `ชิ้นเดียวกันที่เคยขายได้ ราคาสูงทุกครั้ง${onSale(r) ? " ที่ขายอยู่ตอนนี้ส่วนใหญ่ก็แพง" : ""}`], up: ["มีแววแพง ยังไม่ยืนยัน", `${j.by === "alike" ? "ของชื่อคล้ายกันขายได้แพงเกือบทั้งหมด แต่ยังไม่เจอรูปที่ตรง" : CHECK[j.by]?.[1] || "ราคากลางของชื่อคล้ายกันอยู่ในกลุ่มแพง แต่ยังไม่เจอรูปที่ตรง"} เปิดเทียบรูปก่อนตัดสินใจ`], down: ["มีแววถูก ยังไม่ยืนยัน", `${CHECK[j.by]?.[1] || "ของชื่อคล้ายกันส่วนใหญ่ขายถูก แต่ยังไม่เจอรูปที่ตรง"} ถ้าดูแล้วเหมือนของพิเศษหรือรุ่นหายาก ให้เปิดดูก่อน`], check: [`ต้องดูเอง${(j.by !== "lack" && { high: " มีแววแพง", mid: " ก้ำกึ่ง", low: " อาจถูก" }[j.lean]) || ""}`, CHECK[j.by]?.[1] || (j.by === "none" ? "ยังไม่มีราคาให้เทียบ" : "ยังไม่เจอประกาศที่รูปตรง ราคานี้มาจากของที่ใกล้เคียง")], low: ["น่าจะถูก ข้ามได้", j.by === "now" ? "ตอนนี้มีคนขายชิ้นเดียวกันราคาถูกอย่างน้อย 2 รายการ แม้เคยขายได้แพงหรือมีคนตั้งแพงอยู่" : r.status === "sale" ? "ตอนนี้มีคนขายของที่รูปตรงกันในราคานี้" : "ส่วนใหญ่ขายกันราคานี้"] }[j.k];
+function kindHtml(r, flag) {
+  const j = judge(r, S.hot), t = { high: ["น่าจะแพง", `ชิ้นเดียวกันที่เคยขายได้ ราคาสูงทุกครั้ง${onSale(r) ? " ที่ขายอยู่ตอนนี้ส่วนใหญ่ก็แพง" : ""}`], up: ["มีแววแพง ยังไม่ยืนยัน", `${j.by === "alike" ? "ของชื่อคล้ายกันขายได้แพงเกือบทั้งหมด แต่ยังไม่เจอรูปที่ตรง" : CHECK[j.by]?.[1] || "ราคากลางของชื่อคล้ายกันอยู่ในกลุ่มแพง แต่ยังไม่เจอรูปที่ตรง"} เปิดเทียบรูปก่อนตัดสินใจ`], down: ["มีแววถูก ยังไม่ยืนยัน", `${CHECK[j.by]?.[1] || "ของชื่อคล้ายกันส่วนใหญ่ขายถูก แต่ยังไม่เจอรูปที่ตรง"} ถ้าดูแล้วเหมือนของพิเศษหรือรุ่นหายาก ให้เปิดดูก่อน`], check: [`ต้องดูเอง${(j.by !== "lack" && { high: " มีแววแพง", mid: " ก้ำกึ่ง", low: " อาจถูก" }[j.lean]) || ""}`, CHECK[j.by]?.[1] || (j.by === "none" ? "ยังไม่มีราคาให้เทียบ" : "ยังไม่เจอประกาศที่รูปตรง ราคานี้มาจากของที่ใกล้เคียง")], low: [flag ? "ราคาถูก แต่ควรเปิดดูก่อน" : "น่าจะถูก", j.by === "now" ? "ตอนนี้มีคนขายชิ้นเดียวกันราคาถูกอย่างน้อย 2 รายการ แม้เคยขายได้แพงหรือมีคนตั้งแพงอยู่" : r.status === "sale" ? "ตอนนี้มีคนขายของที่รูปตรงกันในราคานี้" : "ส่วนใหญ่ขายกันราคานี้"] }[j.k];
   return `<div class="kind k-${j.k}"><b>${t[0]}</b><span>${t[1]}</span>${noteHtml(r)}</div>`;
 }
 /** The owner's eyes settle what the picture check could not: the item is shown right above these. */
@@ -268,18 +281,49 @@ function rivalsHtml(r) {
   const l = rivals(r, S.hot); if (!l.length) return "";
   return `<h2 id="rivals">เทียบรูปกับของในมือ <small>เหมือนอันไหน ราคาก็ราวนั้น</small></h2><div class="grid">${l.map(cell).join("")}</div><div class="tip">ไม่เหมือนสักอัน และมีกล่องหรือป้าย ลองถ่ายด้านที่มีบาร์โค้ด</div>`;
 }
+/** Why an item deserves a look whatever its price says: [a few words for the table, a sentence]. */
+const SPECIAL = {
+  never: () => ["ไม่เคยเจอลงขาย", "รู้ชื่อแล้ว แต่ไม่เคยเจอใครลงขายใน Mercari และ Yahoo อาจเป็นของหายาก"],
+  only: (x) => ["เจอขายแค่ชิ้นเดียว", `เท่าที่ค้นเจอ เคยมีลงขายแค่ชิ้นเดียว${x.sold ? " และขายไปแล้ว" : ""} ยังไม่มีราคาอื่นให้เทียบ`], gone: (x) => [`มีแค่ ${x.n} ชิ้น ขายหมดแล้ว`, `เท่าที่ค้นเจอ เคยมีลงขายแค่ ${x.n} ชิ้น และขายหมดแล้ว`],
+  split: (x) => ["มี 2 ชิ้น ราคาห่างกันมาก", `มีแค่ 2 ชิ้น ชิ้นหนึ่ง ${yen(x.lo)} อีกชิ้น ${yen(x.hi)}`], ask: (x) => ["คนขายตอนนี้ตั้งแพงกว่า", `ราคาที่เคยขายดูถูก แต่คนที่ขายอยู่ตอนนี้ตั้งไว้แพงกว่า ราคากลางราว ${yen(x.price)}`], story: () => ["ประวัติบอกว่าลิมิเต็ด", "ข้อมูลจากผู้ผลิตหรือข่าวบอกว่าเป็นของจำนวนจำกัด ดูช่องประวัติด้านล่าง"],
+  word: (x) => { const t = { free: "ของแจกหรือไม่มีขายทั่วไป", event: "ของขายเฉพาะงาน", limited: "ของลิมิเต็ด", year: "ของครบรอบ" }[x.w]; return [`ชื่อบอกว่าเป็น${t}`, `ในชื่อสินค้ามีคำที่บอกว่าเป็น${t}`]; } };
+const specialHtml = (l) => (l.length ? `<div class="special"><b>★ มีโอกาสแพง ควรดูเป็นพิเศษ</b><ul>${l.map((x) => `<li>${SPECIAL[x.k](x)[1]}</li>`).join("")}</ul></div>` : "");
+/** The owner's own four signs side by side; the owner decides, the app only says which way each one points. */
+function signalsHtml(r, t) {
+  if (r.status === "none") return ""; const s = signals(r, S.hot, t), [a, b, c, d] = s, by = (x) => (x.exact ? "" : "<small>ชื่อคล้าย ไม่ใช่รูปตรง</small>");
+  const tile = (x, name, big, sub) => `<div class="sig ${x.to > 0 ? "up" : x.to < 0 ? "dn" : ""}"><span>${name}</span><b>${big}</b>${sub}<em>${x.to > 0 ? "▲ ไปทางแพง" : x.to < 0 ? "▼ ไปทางถูก" : x === a && x.exact && x.n < 3 ? "มีน้อย" : "ยังบอกไม่ได้"}</em></div>`;
+  return `<div class="sigs">${tile(a, "ขายอยู่ตอนนี้", a.n ? `${a.n} ชิ้น` : "ไม่มีเลย", by(a))}${tile(b, "เคยขายได้", b.price === null ? "ไม่เจอ" : yen(b.price), b.price === null ? "" : `<small>${thb(b.price)} จาก ${b.n} ครั้ง${b.mixed ? "<br>มีทั้งถูกและแพง" : ""}</small>`)}${tile(c, "ซื้อตอนนี้ ถูกสุด", c.price === null ? "ไม่มีให้ซื้อ" : yen(c.price), c.price === null ? "" : `<small>${thb(c.price)}</small>${by(c)}`)}${tile(d, "ประวัติ", { few: "ลิมิเต็ด", many: "ไม่จำกัด", both: "ก้ำกึ่ง" }[d.side] || (t?.no === "wait" ? "กำลังค้น…" : !t || t.no === "err" ? "ยังไม่ได้ค้น" : t.pages?.length ? "เจอ แต่ไม่ชัด" : "ไม่พบ"), d.side ? "<small>จากผู้ผลิตหรือข่าว</small>" : "")}</div>${clash(s) ? `<div class="clash">สัญญาณไม่ตรงกัน มีทั้งข้อที่ไปทางแพงและทางถูก ดูทีละข้อก่อนตัดสินใจ</div>` : ""}`;
+}
+const TELL = { lottery: "ต้องลงชื่อจับสลากก่อนถึงซื้อได้", number: "ทำออกมาจำนวนจำกัด", order: "ผลิตตามยอดสั่งจองเท่านั้น", event: "ขายหรือแจกเฉพาะในงาน", only: "ขายเฉพาะบางร้านหรือบางช่องทาง", bonus: "ของแถม แยกซื้อไม่ได้", last: "รางวัลพิเศษของคนที่จับฉลากใบสุดท้าย", anniv: "ทำขึ้นในโอกาสครบรอบหรือวันเกิด", drawn: "ใช้ภาพที่วาดขึ้นใหม่", collab: "สินค้าคอลแลบ", kuji: "ของรางวัลจากการจับฉลาก (Kuji)", prize: "ของรางวัลจากตู้คีบ", gacha: "มาจากตู้กาชาปอง", again: "เคยผลิตซ้ำหรือวางขายอีกรอบ", shops: "วางขายตามร้านทั่วไป", ended: "ปิดการขายไปแล้ว" };
+/** Where the item comes from and whether few were made. Every line links to the page that says so. */
+function storyHtml(row) {
+  const r = row.r, t = row.story, ask = r.query && S.key ? `<button class="icon" data-a="story" style="width:100%">ค้นประวัติ (ใช้โควตา 1)</button>` : "", sellers = (r.about || []).map((k) => FACT[k]), said = sellers.length ? `<p class="said">ผู้ขายเขียนไว้ว่าเป็น: ${sellers.join(", ")} <small>(คำของผู้ขาย ยังไม่ยืนยัน)</small></p>` : "";
+  const from = (p) => ext(p.link, esc(siteName(p)), "in"), day = t?.day ? `<li>วางขายราว ${new Date(t.day + "-15").toLocaleDateString("th-TH-u-ca-gregory", { month: "short", year: "numeric" })}</li>` : "";
+  const body = !t ? ask : t.no === "wait" ? `<div class="wait">กำลังหาจากเว็บผู้ผลิตและข่าว…</div>` : t.no === "wide" ? `<p>รู้แค่ชื่อกว้างๆ ถ้าค้นจะได้ประวัติของสินค้าอื่น จึงไม่ค้นให้</p>` : t.no === "err" ? `<p>ค้นประวัติไม่สำเร็จ ${esc(t.msg)}</p>${ask}`
+    : `${{ few: `<mark class="few">ลิมิเต็ด มีจำนวนจำกัด</mark>`, many: `<mark class="many">ไม่ใช่ของจำนวนจำกัด เท่าที่เจอ</mark>`, both: `<mark class="few">มีส่วนที่จำกัด แต่ก็มีขายทั่วไปด้วย</mark>` }[t.side] || ""}${t.facts.length || day ? `<ul>${t.facts.map((f) => `<li>${f.w > 0 ? `<b>${TELL[f.k]}</b>` : TELL[f.k]} ${from(t.pages[f.n[0]] || t.pages[0])}</li>`).join("")}${day}</ul>` : ""}${!t.pages.length ? `<p>ไม่เจอข้อมูลจากผู้ผลิต ข่าว หรือร้านทางการ ไม่ได้แปลว่าเป็นของธรรมดา</p>` : !t.side ? `<p>เจอหน้าข้อมูลของสินค้านี้ แต่ไม่ได้บอกว่าจำนวนจำกัดหรือไม่ อ่านต่อที่ ${t.pages.slice(0, 2).map(from).join(" ")}</p>` : ""}`;
+  return `<h2 id="story">ประวัติสินค้า <small>จากผู้ผลิต ข่าว ร้านทางการ</small></h2><div class="about story">${body}${said}</div>`;
+}
+/** Sites the app may not read, one tap away with the name filled in; Suruga-ya's price when Google Lens brought it along. */
+function elseHtml(r) {
+  const q = encodeURIComponent(r.query || ""); if (!q) return ""; const l = r.lens.filter((m) => shopOf(m) === "Suruga-ya" && isYen(m)), m = l.find((x) => x.same) || l[0], a = (u, n, t) => `<a href="${web(u)}" target="_blank" rel="noreferrer noopener">${n}<small>${t}</small></a>`;
+  return `<h2>ค้นต่อเองที่เว็บอื่น <small>ใส่ชื่อให้แล้ว</small></h2><div class="go">${m ? a(m.link, `Suruga-ya ${yen(m.price)}`, m.same ? "รูปตรง" : "ของคล้าย จาก Google Lens") : a(`https://www.suruga-ya.jp/search?category=&search_word=${q}`, "Suruga-ya", "เว็บไม่ให้แอปดูราคา แตะดูเอง")}${a(`https://fril.jp/s?query=${q}`, "Rakuma", "แตะดูเอง")}</div>`;
+}
+/** Strike out listings that are something else: the price is worked out again at once, without a new search. */
+const cutHtml = (row) => !row.r.base || !row.r.list.length ? "" : cut ? `<div class="cutbar"><span>แตะรูปที่ไม่ใช่ชิ้นนี้${row.no?.length ? ` ตัดไป ${row.no.length}` : ""}</span>${row.no?.length ? `<button class="icon" data-a="uncut">เอากลับ</button>` : ""}<button class="icon done" data-a="cut">เสร็จแล้ว</button></div>`
+  : `<div class="cutask"><button class="icon" data-a="cut">มีรูปที่ไม่ใช่ชิ้นนี้? ตัดออก${row.no?.length ? ` (ตัดไปแล้ว ${row.no.length})` : ""}</button></div>`;
 function itemHtml(row) {
-  const r = row.r || { status: "none", list: [], lens: [], errs: [], title: "" }, L = r.list, q = r.query || r.title, mine = L.filter((i) => !i.other && !i.lot), lot = L.filter((i) => i.lot).sort((a, b) => (b.pts >= 8) - (a.pts >= 8) || b.price - a.price), sold = mine.filter((i) => i.sold).sort((a, b) => b.price - a.price), sale = mine.filter((i) => !i.sold).sort((a, b) => a.price - b.price);
+  const r = row.r || { status: "none", list: [], lens: [], errs: [], title: "" }, L = r.list, sp = row.done ? special(r, S.hot, row.story) : [], q = r.query || r.title, mine = L.filter((i) => !i.other && !i.lot), lot = L.filter((i) => i.lot).sort((a, b) => (b.pts >= 8) - (a.pts >= 8) || b.price - a.price), sold = mine.filter((i) => i.sold).sort((a, b) => b.price - a.price), sale = mine.filter((i) => !i.sold).sort((a, b) => a.price - b.price);
   const range = !r.unsure && r.status !== "sale" && r.high > r.low ? `ต่ำสุด ${yen(r.low)} (${thb(r.low)})<br>สูงสุด ${yen(r.high)} (${thb(r.high)})` : "";
   const lensList = [...r.lens].map((m, n) => ({ m, n })).sort((a, b) => siteRank(a.m) - siteRank(b.m) || a.n - b.n);
   return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ตาราง</button><b>ชิ้นที่ ${row.i + 1}</b></div>
-    ${row.done ? kindHtml(r) : ""}<div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r, true) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}<div class="sub green">${r.sale ? (r.saleFrom === "name" ? "ยังขายอยู่ ถูกสุดที่ชื่อคล้าย" : "ยังขายอยู่ ถูกสุด") + ` ${yen(r.sale.price)} (${thb(r.sale.price)})` : "ยังขายอยู่: ไม่พบ"}</div></div></div>
-    ${row.done ? rivalsHtml(r) + aboutHtml(r) : ""}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
+    ${row.done ? specialHtml(sp) + kindHtml(r, sp.length > 0) : ""}<div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r, true) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}</div></div>
+    ${row.done ? signalsHtml(r, row.story) + rivalsHtml(r) + aboutHtml(r) + storyHtml(row) : ""}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
     ${r.kinds ? `<div class="note ok">ลายเดียวกันมีขายหลายแบบ: ${Object.entries(r.kinds).map(([k, v]) => `${esc(k)} ${yen(v)}`).join(", ")}</div>` : ""}
     ${r.lines && row.done ? `<h2 id="lines">ของในมือคือรุ่นไหน <small>แตะเลือก ราคาจะเปลี่ยนตาม</small></h2><div class="grid lines">${r.lines.map((l) => `<button class="cell${l.line === (r.picked || (r.choose ? "" : r.line)) ? " on" : ""}" data-line="${esc(l.line)}"><span class="ph"><img src="${web(l.thumb)}" loading="lazy" alt=""></span><b>≈${yen(l.price)}</b><small>${esc(LINE(l.line))}</small></button>`).join("")}</div>` : ""}
     ${r.errs.map((e) => `<div class="note">${esc(e.message)}</div>`).join("")}
     ${r.shops?.length ? `<h2>เปิดดูประกาศของชิ้นนี้ <small>รูปตรงกัน</small></h2><div class="go">${r.shops.map((s) => `<a href="${web(s.url)}" target="_blank" rel="noreferrer noopener">${s.shop}<small>${[s.price ? yen(s.price) : "", s.sold === true ? "ขายแล้ว" : s.sold === false ? "ยังขายอยู่" : "", s.set ? "ขายเป็นชุด" : ""].filter(Boolean).join(" ")}</small></a>`).join("")}</div>` : ""}
     ${sold.length || sale.length ? `<div class="go">${sold.length ? `<button data-src="#sold" class="real">ดูที่ขายแล้ว</button>` : ""}${sale.length ? `<button data-src="#sale" class="green">ยังขายอยู่${onSale(r) ? ` ${onSale(r)} ชิ้น` : " ชื่อคล้าย"}</button>` : ""}</div>` : ""}
+    ${row.done ? elseHtml(r) + cutHtml(row) : ""}
     ${grid("sold", "ขายแล้ว", sold)}${grid("sale", "ยังขายอยู่", sale, onSale(r))}${lot.length ? `<h2 id="lots">ขายรวมหลายชิ้น <small>ราคาทั้งชุด ไม่ใช่ราคาของชิ้นเดียว</small></h2><div class="grid">${lot.slice(0, 24).map(cell).join("")}</div>` : ""}
     ${lensList.length ? `<h2 id="lens">Google Lens เจอที่เว็บเหล่านี้ <small>${lensList.length} แห่ง</small></h2><div class="list">${lensList.map(({ m, n }) => lensRow(m, n)).join("")}</div>` : ""}
     ${row.done && img ? `<details><summary>แก้คำค้นเอง (ไม่จำเป็น ไม่เสียโควตา)</summary><input class="field" id="q" value="${esc(q)}"><button class="icon" data-a="again" style="width:100%">ค้นใหม่ด้วยคำนี้</button></details>` : `<div style="height:40px"></div>`}</div>`;
@@ -322,25 +366,28 @@ const DO = {
   add: () => { const s = 0.3 * Math.min(img.width, img.height); boxes.push({ x: (img.width - s) / 2, y: (img.height - s) / 2, w: s, h: s }); sel = boxes.length - 1; note = ""; draw(); },
   del: () => { if (sel >= 0) { boxes.splice(sel, 1); sel = -1; draw(); } },
   save: () => { const v = (id) => root.querySelector(id).value.trim(); if (v("#k")) localStorage.setItem("serpKey", v("#k").replace(/\s/g, "")); if (Number(v("#r")) > 0) localStorage.setItem("rate", v("#r")); if (Number(v("#h")) === HOT) localStorage.removeItem("hot"); else if (Number(v("#h")) > 0) localStorage.setItem("hot", v("#h")); note = ""; quota = null; refreshQuota(); back(); },
-  again: () => { const row = rows[open], q = root.querySelector("#q").value.trim(); if (!q) return; document.activeElement?.blur(); row.done = false; row.r = null; row.state = "กำลังหาราคา…"; draw(); one(row, scanId, q).then(save); },
-  retry: async () => { scanning = true; const me = scanId, again = rows.filter((r) => r.r?.errs?.length); again.forEach((r) => { r.done = false; r.r = null; r.state = "รอคิว…"; }); draw(); await lanes(again, 5, (r) => one(r, me)); if (me === scanId) { scanning = false; draw(); save(); refreshQuota(); } },
+  again: () => { const row = rows[open], q = root.querySelector("#q").value.trim(); if (!q) return; document.activeElement?.blur(); row.done = false; row.r = null; row.no = []; row.story = null; row.state = "กำลังหาราคา…"; draw(); one(row, scanId, q).then(save); },
+  story: () => { const row = rows[open]; tell(row, scanId).then(() => { save(); refreshQuota(); }); }, cut: () => { cut = !cut; draw(); }, uncut: () => strike([]),
+  retry: async () => { rested(); scanning = true; const me = scanId, again = rows.filter((r) => r.r?.errs?.length); again.forEach((r) => { r.done = false; r.r = null; r.state = "รอคิว…"; }); draw(); await lanes(again, 5, (r) => one(r, me)); if (me === scanId) { scanning = false; draw(); save(); refreshQuota(); } },
   check: async () => {
     const out = root.querySelector("#chk"), T = [["Mercari", () => mercari.search("フィギュア", "sold", 5).then((l) => l.length)], ["Yahoo Japan", () => yahoo.search("フィギュア", "sold", 5).then((l) => l.length)], ["Google Lens", () => (S.key ? lens.quota(S.key).then((q) => q.left >= 0) : Promise.reject(new Error("ยังไม่ได้ใส่ key")))]];
     out.innerHTML = T.map(([n], i) => `<div id="t${i}" class="wait">${n}</div>`).join(""); await Promise.all(T.map(async ([n, f], i) => { let t; try { t = (await f()) ? `✓ ${n} ใช้ได้` : `✕ ${n} ไม่มีข้อมูลกลับมา (EMPTY)`; } catch (e) { t = `✕ ${e.message}`; } const el = root.querySelector("#t" + i); if (el) { el.className = ""; el.textContent = t; } }));
   },
 };
+function strike(l) { const row = rows[open]; row.no = l; row.r = without(row.r, l); draw(); save(); }
 function pickFile(cam) { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (cam) i.setAttribute("capture", "environment"); i.style.display = "none"; i.id = cam ? "fcam" : "fpick"; document.getElementById(i.id)?.remove(); document.body.append(i); i.onchange = () => { openPhoto(i.files[0]); i.remove(); }; i.click(); }
 
 export async function start(e) {
   env = e; root = document.getElementById("app");
   const css = document.createElement("link"); css.rel = "stylesheet"; css.href = env.urls["style.css"]; await new Promise((r) => { css.onload = css.onerror = r; document.head.append(css); });
   root.addEventListener("click", (ev) => {
+    const no = ev.target.closest("[data-no]"); if (no) return strike([...new Set([...(rows[open].no || []), no.dataset.no])]);
     if (ev.target.closest("a")) return; // opens a post, not the row under it
     const ln = ev.target.closest("[data-line]"), to = ev.target.closest("[data-src]"); if (ln) { rows[open].r = pickLine(rows[open].r, ln.dataset.line); draw(); save(); return scrollTo(0, 0); }
     if (to) jump = to.dataset.src; if (to && screen === "item") return draw();
     const a = ev.target.closest("[data-a]"), s = ev.target.closest("[data-sort]"), r = ev.target.closest("[data-row]") || (screen === "table" && ev.target.closest(".box"));
     if (a) return a.disabled ? null : DO[a.dataset.a](); if (s) { const by = s.dataset.sort; sort = sort.by === by ? { by, dir: -sort.dir } : { by, dir: by === "price" ? -1 : 1 }; sort.tap = true; return draw(); }
-    if (r) { tableY = scrollY; open = Number(r.dataset.row ?? r.dataset.i); go("item"); }
+    if (r) { tableY = scrollY; open = Number(r.dataset.row ?? r.dataset.i); cut = false; go("item"); }
   });
   root.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("[data-row]")) ev.target.click(); });
   root.addEventListener("error", (ev) => { if (ev.target.tagName === "IMG") ev.target.style.visibility = "hidden"; }, true);

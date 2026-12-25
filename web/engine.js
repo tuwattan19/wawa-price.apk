@@ -1,7 +1,7 @@
 // One crop in, one table row out. Picture search says what it is; listing photos are then compared with the crop,
 // so a price is called "real" only when the sold listing shows the same item.
 import { mercari, yahoo, lens, photo, gone, shopPrice } from "./sources.js";
-import { keyword, isLot, isDeal, isMixed, median, itemType, typeOf, lineOf, textMatch, kindVote, isVague } from "./match.js";
+import { norm, keyword, isLot, isDeal, isMixed, median, itemType, typeOf, lineOf, textMatch, kindVote, isVague, isType } from "./match.js";
 
 /** Measured on 16 real items against 1,500 listing photos: unrelated items share at most 5 points; a sister item with the
  *  same frame or logo but another character shares more, yet only in one corner (cover); a set photo shows the item small (area). */
@@ -10,8 +10,15 @@ export const isSame = (i) => i.pts >= 8 && (i.cover >= 0.44 || i.pts >= 28);
 const exact = (i) => isSame(i) && i.cover >= 0.53;
 const maybe = (i) => i.pts >= 8 && i.cover >= 0.37 && !isSame(i);
 const alone = (i) => i.area >= 0.28;
-/** The same drawing printed in another colour. 34 photos of the same goods in all sorts of light stayed below 11.2 and 2.2. */
-const otherHue = (c) => !!c.tint && (c.tint.left > 14 || c.tint.gain > 2.4);
+/** The same drawing printed in another colour. A strong cast alone is the lamp: it runs from yellow to blue, so green lies midway between the
+ *  other two (off stays small). 132 photos of the same goods in all sorts of light: 9 taken for another colour, 23 before this was looked at. */
+const otherHue = (c) => !!c.tint && (c.tint.left > 14 || (c.tint.gain > 2.4 && c.tint.off > 0.25));
+/** Goods with a flat print. When Lens calls two of them alike and the picture check finds nothing in common, they were another drawing 10 times in 12
+ *  (the owner's own items); figures and plush look different from every side, so there Lens keeps its say. */
+const FLAT = /色紙|タペストリー|缶バッジ|コースター|アクリル|ポストカード|ブロマイド|クリアファイル|キーホルダー|カード|タオル/;
+const differs = (i, type) => FLAT.test(type || typeOf(i.name) || "") && i.pts >= 0 && i.pts < 8;
+/** "with the bonus": the title sells the disc or book the bonus came with, not the bonus alone. */
+const WITH = /(特典|ポストカード|カード|色紙|ブロマイド)(全部|すべて|全て)?(付|つ)(き|い)/;
 const HUES = [/赤|レッド|\bred\b/i, /青|ブルー|\bblue\b/i, /緑|グリーン|\bgreen\b/i, /黄|イエロー|yellow/i, /ピンク|桃色|pink/i, /紫|パープル|purple/i, /黒|ブラック|black/i, /白|ホワイト|white/i, /金色|ゴールド|gold/i, /銀色|シルバー|silver/i, /オレンジ|orange/i], hueOf = (t) => HUES.map((re, n) => (re.test(t) ? n : -1)).filter((n) => n >= 0);
 /** The agreed name says one colour and this listing says only another. */
 const hueClash = (name, words) => { const a = hueOf(words.join(" ")), b = hueOf(name); return a.length > 0 && b.length > 0 && !a.some((x) => b.includes(x)); };
@@ -105,7 +112,12 @@ export async function lookup(job) {
   } finally { job.cmp.drop(ref); }
   const v = verdict([...pool.values()], kw, matches), shops = [];
   await Promise.all(Object.values(sellers([...pool.values()], matches, kw, v.type, v.status === "real" ? v.price / 4 : 0)).map(async (l) => { for (const s of l.slice(0, 3)) if (!s.check || !(await gone(s.url))) return shops.push(s); }));
-  return { ...v, again, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: bar ? [] : matches, errs, via };
+  return { ...v, again, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: bar ? [] : matches, errs, via, base: { items: [...pool.values()], kw, matches, shops } };
+}
+/** The owner looked and said "not this item": the answer again without those listings. urls = every one struck out so far, so an empty list brings all back. */
+export function without(r, urls) {
+  if (!r.base) return r; const { items, kw, matches, shops } = r.base, out = new Set(urls), m = matches.filter((x) => !out.has(x.link));
+  return { ...verdict(items.filter((i) => !out.has(i.url)), kw, m), again: r.again, shops: shops.filter((s) => !out.has(s.url)), query: r.query, lens: r.via === "jan" ? [] : m, errs: r.errs, via: r.via, base: r.base };
 }
 
 /** One barcode for every kind in the series: it names the series, not which one is in the bag. */
@@ -181,17 +193,21 @@ const RESERVED = /^[^\s]{0,14}様(?=[\s\u3000]|$)/; // "for buyer X": a price ag
 const JUNK = /ジャンク|難あり|訳あり|破損|欠品|欠け|空箱|箱のみ/;
 export function verdict(items, kw, matches) {
   const whole = items.filter((i) => !JUNK.test(i.name) && !i.poor); if (whole.filter((i) => i.sold).length > 2) items = whole; // damaged copies sell for less
-  const words = kw?.words || [], same = items.filter(isSame).sort((a, b) => b.pts - a.pts);
+  const words = kw?.words || [];
+  // points that agree over a small part only (a shiny sleeve, a tilted phone) are proof when the name says the same thing too. 70 such photos of the
+  // owner's own goods were looked at one by one: all showed the item. Sisters in one frame carry another character's name.
+  const weak = (i) => i.pts >= 14 && i.cover >= 0.25 && words.length > 1 && !isSame(i) && textMatch(i.name, words) >= (words.length > 3 ? 0.75 : 1), proven = (i) => isSame(i) || weak(i);
+  const same = items.filter(proven).sort((a, b) => b.pts - a.pts);
   // a frame shared by a whole series makes a sister item pass the picture check by a hair: when its name also lacks part of ours, it is that sister
-  const sister = (i) => !exact(i) && (i.pts < 20 || i.cover < 0.44) && (words.length > 2 ? textMatch(i.name, words) < 1 : i.cover < 0.44), recolor = (i) => i.hue || hueClash(i.name, words);
-  const one = (i) => !isLot(i.name) && !isDeal(i.name), vague = isVague(words);
+  const sister = (i) => !exact(i) && !weak(i) && (i.pts < 20 || i.cover < 0.44) && (words.length > 2 ? textMatch(i.name, words) < 1 : i.cover < 0.44), recolor = (i) => i.hue || hueClash(i.name, words);
+  const extra = FLAT.test(kindVote(matches) || typeOf(kw?.title) || "") && !WITH.test(kw?.title || ""), one = (i) => !isLot(i.name) && !isDeal(i.name) && !(extra && WITH.test(i.name)), vague = isVague(words);
   // the same artwork is often sold as a card, a tapestry and a badge: keep the kind of goods most sources name
   const type = kindVote(matches) || typeOf(same.find((i) => exact(i) && i.pts >= 28 && typeOf(i.name))?.name) || itemType([...matches.slice(0, 12).map((m) => m.title), ...same.slice(0, 6).map((i) => i.name)]) || typeOf(kw?.title);
   const kind = (i) => { const t = typeOf(i.name); return !type || !t || t === type; };
   const single = same.filter((i) => one(i) && alone(i) && !recolor(i) && !sister(i)), tinted = same.filter((i) => one(i) && alone(i) && recolor(i) && kind(i)); let ok = single.filter(kind); if (!ok.length) ok = single;
-  const small = items.filter((i) => i.sold && one(i) && !RESERVED.test(i.name) && kind(i) && !recolor(i) && ((isSame(i) && (!alone(i) || sister(i))) || (maybe(i) && alone(i)))); // right item but maybe a set photo, or a sister item
+  const small = items.filter((i) => i.sold && one(i) && !RESERVED.test(i.name) && kind(i) && !recolor(i) && ((proven(i) && (!alone(i) || sister(i))) || (maybe(i) && alone(i)))); // right item but maybe a set photo, or a sister item
   // words only: take listings carrying every word; loosen to 3 of 4 words only when there are almost none
-  const near = items.filter((i) => !isSame(i) && !(i.pts >= 8) && one(i) && !RESERVED.test(i.name) && kind(i) && words.length > 1).map((i) => ({ i, t: textMatch(i.name, words) })), full = near.filter((x) => x.t === 1);
+  const near = items.filter((i) => !proven(i) && !(i.pts >= 8) && one(i) && !RESERVED.test(i.name) && kind(i) && words.length > 1).map((i) => ({ i, t: textMatch(i.name, words) })), full = near.filter((x) => x.t === 1);
   let text = (full.filter((x) => x.i.sold).length >= 3 ? full : near.filter((x) => x.t >= (words.length > 3 ? 0.75 : 1))).map((x) => x.i);
   // one or two similar listings can be ten times off: lean on the wider group (same series or character) instead
   if (text.filter((i) => i.sold).length < 3) { const wide = near.filter((x) => x.t >= 0.5).map((x) => x.i); if (wide.filter((i) => i.sold).length >= 3) text = wide; }
@@ -202,8 +218,8 @@ export function verdict(items, kw, matches) {
   // a figure of another product line is another product, however alike the title
   const line = kw?.flat ? null : lineOf(ok[0]?.name) || kw?.line || lineOf(kw?.title), lines = linesOf(near.filter((x) => x.t >= 0.5).map((x) => x.i), [line, ...otherLines(kw, matches)]);
   // listings Lens calls the same thing: for 3D goods the best evidence there is. A word most of them share (the character) must be there.
-  let look = items.filter((i) => i.lens < 30 && !ok.includes(i) && one(i) && !isMixed(i.name) && !RESERVED.test(i.name) && kind(i) && (!type || typeOf(i.name)) && (!line || !lineOf(i.name) || lineOf(i.name) === line) && textMatch(i.name, words) >= 0.5);
-  const must = words.filter((w) => look.length > 1 && look.filter((i) => textMatch(i.name, [w])).length >= 0.6 * look.length); look = look.filter((i) => textMatch(i.name, must) === 1);
+  const lens = items.filter((i) => i.lens < 30 && !ok.includes(i) && one(i) && !isMixed(i.name) && !RESERVED.test(i.name) && kind(i) && (!type || typeOf(i.name)) && (!line || !lineOf(i.name) || lineOf(i.name) === line) && textMatch(i.name, words) >= 0.5); let look = lens.filter((i) => !differs(i, type));
+  const must = words.filter((w) => look.length > 1 && look.filter((i) => textMatch(i.name, [w])).length >= 0.6 * look.length); if (look.length > 1) look = look.filter((i) => textMatch(i.name, must) === 1);
   if (look.length > 2) { const m = median(look.some((i) => i.sold) ? look.filter((i) => i.sold) : look); look = look.filter((i) => i.price >= 0.3 * m && i.price <= 4 * m); } // an empty box or a parcel among them
   if (line) { const t = text.filter((i) => lineOf(i.name) === line); text = t.filter((i) => i.sold).length > 1 ? t : text.filter((i) => !lineOf(i.name) || lineOf(i.name) === line); }
   const named = matches.slice(0, 20), core = words.filter((w) => named.filter((m) => textMatch(m.title, [w])).length >= 0.4 * named.length);
@@ -256,15 +272,15 @@ export function verdict(items, kw, matches) {
   if (out.lines && kw?.lineSure === false && Math.max(...lines.map((l) => l.price)) > 1.6 * Math.min(...lines.map((l) => l.price))) { const p = [...lines.slice(0, 3).map((l) => l.price), out.price].filter(Boolean); out.choose = true; if (!(lSold.length > 1 && !out.unsure && lSold.every((i) => lineOf(i.name) === line))) Object.assign(out, { unsure: true, q1: Math.min(...p), q3: Math.max(...p) }); }
   const got = new Set(), once = (l) => l.filter((i) => !got.has(i) && got.add(i)), others = lines.filter((l) => l.line !== line).flatMap((l) => near.filter((x) => x.t >= 0.5 && lineOf(x.i.name) === l.line).map((x) => x.i).slice(0, 30));
   // parcels holding this item: never part of its price, shown apart. A picture of it first, then those that only carry every word of its name.
-  const lots = vague ? [] : [...same.filter((i) => isLot(i.name) || (!alone(i) && !small.includes(i))), ...items.filter((i) => !same.includes(i) && isLot(i.name) && !isDeal(i.name) && words.length > 1 && textMatch(i.name, words) === 1 && kind(i)).slice(0, 12)];
-  out.list = [...mark(once(lots), false).map((i) => ({ ...i, lot: true, pcs: pieces(i.name) })), ...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: i.sold || lSale.includes(i), used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once(tinted), false, !!out.recolor).map((i) => ({ ...i, recolor: true })), ...mark(once([...same, ...small]), false), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
+  const lots = vague ? [] : [...same.filter((i) => isLot(i.name) || (!alone(i) && !small.includes(i))), ...same.filter((i) => extra && WITH.test(i.name)), ...items.filter((i) => !same.includes(i) && isLot(i.name) && !isDeal(i.name) && words.length > 1 && textMatch(i.name, words) === 1 && kind(i)).slice(0, 12)];
+  out.list = [...mark(once(lots), false).map((i) => ({ ...i, lot: true, pcs: pieces(i.name) })), ...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: i.sold || lSale.includes(i), used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once(tinted), false, !!out.recolor).map((i) => ({ ...i, recolor: true })), ...mark(once([...same, ...small]), false), ...once(vague ? [] : lens.filter((i) => differs(i, type))).map((i) => ({ ...i, sure: false, alike: true, used: out.from === "listing" && tSold.includes(i) })), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
   // Lens cannot tell a badge from a stand here and no picture settled it: only a range is honest
   if (!type && kw?.kinds?.length > 1 && out.status === "est" && out.from === "listing") Object.assign(out, { unsure: true, q1: out.low, q3: out.high, toss: kw.kinds });
   out.next = out.status === "real" || out.status === "sale" || out.from === "look" ? [] : nextPlaces(matches, type);
   out.unknown = vague && out.status === "none";
   // why this price turned up, for every price that does not come from the item's own picture
   const used = out.status === "real" ? sold : out.list.filter((i) => i.used), few = !used.length || used.filter((i) => textMatch(i.name, words) === 1).length < used.length / 2;
-  out.why = { real: "same", sale: "same", none: "" }[out.status] ?? (out.from === "photo" ? (mixed ? "kinds" : out.recolor ? "recolor" : small.some((i) => !isSame(i) || sister(i)) ? "sister" : "group") : out.from === "look" ? "look" : out.from === "site" ? (out.shop ? "shop" : "site") : out.toss ? "toss" : few ? "part" : "name");
+  out.why = { real: "same", sale: "same", none: "" }[out.status] ?? (out.from === "photo" ? (mixed ? "kinds" : out.recolor ? "recolor" : small.some((i) => !proven(i) || sister(i)) ? "sister" : "group") : out.from === "look" ? "look" : out.from === "site" ? (out.shop ? "shop" : "site") : out.toss ? "toss" : few ? "part" : "name");
   out.words = words.length;
   out.last = Math.max(0, ...used.map((i) => i.at || 0));
   const parcels = same.filter((i) => i.sold && (!alone(i) || isLot(i.name)) && out.price && i.price > 4 * out.price);
@@ -324,4 +340,79 @@ export function rivals(r, hot) {
   const pick = (f) => { const out = []; for (const i of l.filter(f)) if (out.length < 3 && !out.some((x) => x.name === i.name)) out.push(i); return out; }, a = pick((i) => i.price >= hot), b = pick((i) => i.price < hot);
   return a.length + b.length < 2 ? [] : seen(r, hot).dear * 2 >= seen(r, hot).n ? [...a, ...b] : [...b, ...a]; // the commoner level first
 }
+/** Listings of this very item, whichever site: parcels, other lines and other colours left out. */
+const own = (r) => (r?.list || []).filter((i) => (i.sure || i.look) && !i.lot && !i.other && !i.recolor);
+/** Words in the name that go with goods few people could get. Cheap-looking items carrying one were dear 21 times in 100, the others 5 (888 sold items). */
+const FEWWORD = [["free", /非売品|当選|抽選|配布/], ["event", /会場|イベント限定/], ["limited", /限定|受注/], ["year", /周年|記念/]];
+/** The owner's rules (26 Dec 2026) for "may be dear, look at it", whatever the price says: [{k, ...figures}], strongest first.
+ *  never = its name is known and nobody was ever seen selling one (24 such items in 40 were dear); only = one listing ever found; gone = two or three ever found and none left; split = two found, one dear and one for a third of it or less;
+ *  story = makers or news say few were made; word = the name says so. ask = people ask clearly more now than it went for.
+ *  The last three are only news when the price looks cheap or unsettled. */
+export function special(r, hot, told) {
+  if (!r || r.unknown || !r.query) return []; if (r.status === "none") return r.errs?.length ? [] : [{ k: "never" }]; const l = own(r), p = l.map((i) => i.price).sort((a, b) => a - b), out = [], k = judge(r, hot).k;
+  if (r.errs?.length); else if (l.length === 1) out.push({ k: "only", sold: !!l[0].sold }); else if (l.length > 1 && l.length < 4 && l.every((i) => i.sold)) out.push({ k: "gone", n: l.length });
+  if (!r.errs?.length && l.length === 2 && p[1] >= hot && p[1] >= 3 * p[0]) out.push({ k: "split", lo: p[0], hi: p[1] });
+  if (k !== "high" && /few|both/.test(told?.side || "")) out.push({ k: "story" });
+  // one seller's "limited" proves little: the agreed name says it, or a third of the listings do
+  const names = (l.length ? l : (r.list || []).filter((i) => i.used)).map((i) => i.name), w = /^(down|low|check)$/.test(k) && FEWWORD.find(([, re]) => re.test(r.query) || names.filter((n) => re.test(n)).length >= Math.max(2, names.length / 3)); if (w) out.push({ k: "word", w: w[0] });
+  // it once went for little, but whoever has one now asks clearly more
+  const on = (l.length ? l : (r.list || []).filter((i) => !i.lot && !i.other)).filter((i) => !i.sold), ask = on.length ? part(on, 0.5) : 0; if (k === "down" && ((ask >= 0.5 * hot && ask >= 1.3 * r.price) || on.filter((i) => i.price >= hot).length >= Math.max(1, 0.2 * on.length))) out.push({ k: "ask", price: ask });
+  return out;
+}
+/** The four things the owner decides by, each with the way it points: 1 dear, -1 cheap, 0 neither. [{k: "sale" | "sold" | "buy" | "story", to, ...figures}] */
+export function signals(r, hot, told) {
+  const l = own(r), exact = l.length > 0, all = exact ? l : (r?.list || []).filter((i) => !i.lot && !i.other && (i.used || !i.sold)), on = all.filter((i) => !i.sold), sold = all.filter((i) => i.sold), way = (p) => (p >= hot ? 1 : p < 0.7 * hot ? -1 : 0);
+  const mid = sold.length ? (exact && r.status === "real" ? r.price : median(sold)) : null, lo = on.length ? (exact && r.sale && r.saleFrom !== "name" ? r.sale.price : Math.min(...on.map((i) => i.price))) : null, mixed = sold.length > 1 && part(sold, 0.25) < 0.7 * hot && part(sold, 0.75) >= hot;
+  return [{ k: "sale", n: on.length, exact, to: !exact ? 0 : !on.length ? 1 : on.length > 4 ? -1 : 0 }, { k: "sold", n: sold.length, exact, price: mid, low: sold.length ? part(sold, 0) : null, high: sold.length ? part(sold, 1) : null, mixed, to: mid === null || mixed ? 0 : way(mid) },
+    { k: "buy", exact, price: lo, to: lo === null ? 0 : way(lo) }, { k: "story", side: told?.side || "", to: { few: 1, many: -1 }[told?.side] || 0 }];
+}
+/** Do the four point both ways? */
+export const clash = (s) => s.some((x) => x.to > 0) && s.some((x) => x.to < 0);
 export const bucket = (r, hot) => judge(r, hot).k;
+
+// ---------------------------------------------------------------- the story of an item: what makers, news and shops wrote, never what a second-hand seller claims
+const RESALE = /mercari|paypayfleamarket|auctions?\.yahoo|shopping\.yahoo|fril\.jp|rakuten|wowma|ebay|amazon|suruga-ya|lashinbang|mandarake|hardoff|bookoff|buyee|zenmarket|aliexpress|temu|shein|shopee|carousell|pinterest|facebook|instagram|threads|tiktok|youtube|(?:^|\.)x\.com|twitter|ameblo|ameba|hatena|livedoor|fc2|note\.com|wiki|aucfree|aucfan|kakaku/i;
+/** Makers, their own shops, publishers, broadcasters and the hobby press. Any other page counts only when a second one says the same. */
+const TRUSTED = /bandai|ensky|toy-people|chiikawa|banpre|tamashii|1kuji|bsp-prize|segaplaza|sega\.|taito|furyu|goodsmile|kotobukiya|alter-web|maxfactory|freeing|aniplex|square-enix|nintendo|pokemon|konami|capcom|bushiroad|takaratomy|san-x|sanrio|kadokawa|shueisha|kodansha|shogakukan|jump|amnibus|benelic|animate|amiami|hobbystock|movic|cospa|medicos|kujisuki|happy-collection-kuji|colorfulpalette|otomate|rejet|fwinc|tbs\.co|toei|toho|ntv\.|mxtv|disney|chara-ani|gee-?store|eeo\.today|stellaworth|gamers|toranoana|melonbooks|biccamera|yodobashi|7net|hmv|tower\.jp|natalie|famitsu|dengeki|impress|prtimes|atpress|inside-games|gamer\.ne|4gamer|gamebiz|animeanime|animatetimes|itmedia|mantan|oricon|corocoro|hobbyjapan|megahobby|ichiban|-anime\.(?:jp|com|net)|-official\./i;
+const OFFICIAL = /公式|オフィシャル|official/i;
+/** What the words of a page say about how the item was sold: [name, words, +1 = few exist, -1 = made in quantity, 0 = neither]. */
+const TOLD = [
+  ["lottery", /抽選(?:販売|受付|応募|受注|\d次)/, 1], ["number", /数量限定|限定\s*[\d,]+\s*(?:個|体|枚|部|点|セット)/, 1],
+  ["order", /受注(?:生産|販売|限定|期間|開始|受付|締切)|限定受注|事前受注/, 1], ["event", /会場限定|イベント限定|来場者|入場者|POP ?UP ?(?:SHOP|STORE|ショップ|ストア)|ポップアップ(?:ショップ|ストア)/i, 1],
+  ["only", /[^\s、。「」『』【】()|]{2,14}(?:店舗|ショップ|ストア|オンライン|センター|ミュージアム|商店|アニメイト|ローソン|セブン)限定|(?:アニメイト|ローソン|セブン-?イレブン|ファミリーマート|リラノワ|ストア|ショップ|オンライン|ミュージアム)(?:店舗)?限定(?!.{0,4}特典)|限定販売/, 1],
+  ["anniv", /\d+\s*周年|\d+th\s*anniversary|誕生日(?:記念|を記念)|生誕/i, 0], ["drawn", /描き?[下起お](?:ろし|こし)/, 0], ["collab", /コラボ/, 0],
+  ["kuji", /一番くじ|放送記念くじ|オリジナルくじ|くじ(?:引き)?堂|くじ倶楽部|[^\s]くじ/, 0], ["prize", /プライズ|ゲームセンター|クレーンゲーム/, -1], ["gacha", /ガシャポン|カプセルトイ|ガチャ/, -1],
+  ["again", /再販|再生産|復刻|再登場/, -1], ["shops", /一般店頭(?:発売|販売)(?!「)|全国の[^。]{0,16}(?:店|コンビニ|ストア|書店)|全国書店/, -1], ["ended", /販売終了|受付を?終了|完売|絶版/, 0]];
+const GIVEN = /プレゼント|もらえ|付いてく|が付く|付属|特典|配布|ノベルティ/;
+/** Short names fans use, next to the full ones makers write. */
+const ALIAS = [["プロセカ", "プロジェクトセカイ"], ["ディアラバ", "DIABOLIK LOVERS"], ["ツイステ", "ツイステッドワンダーランド"], ["けいおん", "けいおん！"], ["セカライ", "COLORFUL LIVE"], ["あんスタ", "あんさんぶるスターズ"], ["ヒロアカ", "僕のヒーローアカデミア"], ["アイナナ", "アイドリッシュセブン"], ["ウマ娘", "ウマ娘 プリティーダービー"], ["ごちうさ", "ご注文はうさぎですか"], ["まどマギ", "魔法少女まどか☆マギカ"], ["リゼロ", "Re:ゼロから始める異世界生活"], ["転スラ", "転生したらスライムだった件"], ["SAO", "ソードアート・オンライン"], ["FGO", "Fate/Grand Order"], ["ヒプマイ", "ヒプノシスマイク"], ["おそ松", "おそ松さん"], ["文スト", "文豪ストレイドッグス"], ["アークナイツ", "明日方舟"], ["ブルアカ", "ブルーアーカイブ"]].map((l) => l.map((x) => [x, norm(x)]));
+const wide = (t) => { const s = (t || "").normalize("NFKC"), n = norm(s); return s + ALIAS.map(([a, b]) => (n.includes(b[1]) ? " " + a[0] : n.includes(a[1]) ? " " + b[0] : "")).join(""); };
+const host = (u) => { try { return new URL(u).hostname; } catch { return ""; } };
+/** Words of the name that tell one product from another: neither the kind of goods nor a bare number. */
+const telling = (q) => q.split(/\s+/).map((w) => w.replace(/(?<=.{3})(?:限定|特典|コラボ)$/, "")).filter((w) => w.length > 1 && !isVague([w]) && !/^\d{1,3}$|スケール|^(?:グッズ|限定|特典|新品|未開封|希少品|完成品|バンダイ|BANDAI|グッドスマイル(?:カンパニー)?)$/i.test(w));
+/** How many separate things the name says: English words in a row are one, a short name next to the full one too. */
+const sayings = (q) => { let last = false; const l = telling(q).filter((w) => { const en = /^[\x20-\x7e]+$/.test(w) && !/\d/.test(w), keep = !(en && last); last = en; return keep; }), n = norm(q); return l.length - ALIAS.filter(([a, b]) => n.includes(a[1]) && n.replace(a[1], "").includes(b[1])).length + (/スケール|\d\/\d/.test(q) ? 1 : 0); };
+export const storyQuery = (r) => `${r.query} 限定 特典 発売日`;
+/** Too little is known to look anything up: a title and a character fit hundreds of goods. */
+export const storyless = (r) => !r.query || r.unknown || sayings(r.query) < 3;
+/** pages = [{title, text, link, site, date}] -> {facts: [{k, n: page numbers}], pages: those that are about this item, side: "few" | "many" | "both" | "", year, month, cost}. */
+export function story(r, pages) {
+  const asked = norm(wide(`${r.query} ${r.title || ""}`)), words = telling(r.query), type = r.type, good = (p) => TRUSTED.test(host(p.link)) || OFFICIAL.test(p.site + p.title), facts = [];
+  const mine = pages.filter((p) => !RESALE.test(host(p.link))).map((p) => { const t = wide(`${p.title} ${p.text}`); return { ...p, t, fit: textMatch(t, words), first: textMatch(wide(p.title), words) }; })
+    .filter((p) => (p.fit >= 0.7 || (good(p) && p.fit >= 0.6 && p.fit * words.length > 2.5)) && (!type || isType(p.t, type))).sort((a, b) => b.fit - a.fit || b.first - a.first);
+  // a page about "X Ver." tells of a sister product, unless the name says so too: how that one was limited says nothing here
+  const sister = (p) => [...p.t.matchAll(/([^\s\/／「」『』【】()（）・]{2,12}?)\s?ver(?![a-z])/gi)].some((m) => { const v = norm(m[1]); return v.length > 1 && !/^[\d.]+$/.test(v) && !asked.includes(v) && !asked.includes(v.slice(-2)); });
+  const add = (k, w, g) => { const f = (p) => g(p) && !sister(p); const n = mine.map((p, i) => (f(p) ? i : -1)).filter((i) => i >= 0); if (n.some((i) => good(mine[i])) || n.length > 1) facts.push({ k, w, n: n.sort((a, b) => good(mine[b]) - good(mine[a])).slice(0, 3) }); };
+  // given away with something else: the page names this kind of goods as the present, not a present that comes with it
+  if (type && type !== "フィギュア") add("bonus", 1, (p) => { const T = type === "カード" ? "(?:カード)" : type; return new RegExp(`(?:特典|ノベルティ|プレゼント|封入)[^。]{0,24}${T}|${T}[^。]{0,16}(?:プレゼント|が?付いて|が付く|がもらえ|を配布)`).test(p.t) && !new RegExp(`${T}[^。]{0,10}(?:特典|プレゼント)付き`).test(p.t); });
+  for (const [k, re, w] of TOLD) if (!(k === "kuji" && !/くじ|賞/.test(r.query + (r.title || ""))) && !(k === "prize" && !/フィギュア|ぬいぐるみ/.test(type || ""))) add(k, w, (p) => re.test(p.t));
+  if (/ラストワン/.test(r.query + (r.title || ""))) add("last", 1, (p) => /ラストワン/.test(p.t));
+  // one page out of many that speaks of a draw or an order is most often about a sister version or a later rerun: few exist only when at least half of the pages say it was limited in some way
+  const sure = mine.filter((p) => !sister(p)), bound = sure.filter((p) => /限定|抽選|受注(?!状況)|特典|来場者|入場者|非売品|プレゼント/.test(p.t)).length;
+  if (bound * 2 < sure.length) for (let i = facts.length; i--;) if ((facts[i].w > 0 || facts[i].k === "anniv") && !["bonus", "last"].includes(facts[i].k)) facts.splice(i, 1);
+  // the month it came out, from the page that fits best; two years apart on equally good pages means nobody knows, and with the kind of goods unknown only a page naming everything counts (else it may be the game's own date)
+  const when = (p) => { const m = p.t.match(/(?:発売日?|開始)[^\d~～]{0,12}((?:20)?\d\d)年\s*(\d{1,2})月|(20\d\d)年\s*(\d{1,2})月[^。~～]{0,14}(?:発売|販売|登場|開始|開催)/); return m && `${String(m[1] || m[3]).padStart(4, "20")}-${String(m[2] || m[4]).padStart(2, "0")}`; };
+  const days = mine.filter((p) => mine[0].fit - p.fit < 0.01 && (type || p.fit > 0.99)).map(when).filter(Boolean), day = days[0] && days.every((d) => Math.abs(Number(d.slice(0, 4)) - Number(days[0].slice(0, 4))) < 2) ? days.sort()[0] : "";
+  const few = facts.some((f) => f.w > 0), many = facts.some((f) => f.w < 0);
+  return { facts, pages: mine.slice(0, 6).map(({ title, link, site, date }) => ({ title, link, site, date })), side: few && many ? "both" : few ? "few" : many ? "many" : "", day };
+}

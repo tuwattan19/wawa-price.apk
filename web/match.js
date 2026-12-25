@@ -58,6 +58,7 @@ export const isVague = (words) => words.length > 0 && words.every((w) => PLAIN.t
 const TYPES = [["色紙", /色紙|shikishi/i], ["タペストリー", /タペストリ|tapestry/i], ["缶バッジ", /缶バッ[ジチ]|バッジ|badge/i], ["コースター", /コースター|coaster/i], ["アクリル", /アクリル|アクスタ|アクキー/], ["ポストカード", /ポストカード|postcard|絵葉書/i], ["ブロマイド", /ブロマイド|生写真/],
   ["クリアファイル", /クリアファイル|clear file/i], ["ぬいぐるみ", /ぬいぐるみ|plush|寝そべり/i], ["フィギュア", /フィギュア|figure|figuarts|ねんどろいど|figma|プライズ|ソフビ|可動/i], ["同人誌", /同人誌|コミケ|C\d{2,3}\b/], ["キーホルダー", /キーホルダー|ストラップ|チャーム/], ["タオル", /タオル/], ["抱き枕", /抱き枕/], ["カード", /カード|トレカ|ヴァイス|遊戯王|ポケカ/], ["CD", /\bCD\b|DVD|Blu-?ray/i], ["Tシャツ", /Tシャツ|パーカー/]];
 export const typeOf = (t) => TYPES.find(([, re]) => re.test(t || ""))?.[0] || null;
+export const isType = (t, kind) => !!TYPES.find(([k]) => k === kind)?.[1].test(t || "");
 /** Kind of goods most titles agree on, or null when they do not. */
 export function itemType(titles) { const n = {}; titles.forEach((t, i) => { const k = typeOf(t); if (k) n[k] = (n[k] || 0) + 1 / (1 + i * 0.05); }); const s = Object.entries(n).sort((a, b) => b[1] - a[1]); return s[0] && s[0][1] >= 1.5 ? s[0][0] : null; }
 

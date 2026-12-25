@@ -5,10 +5,15 @@
 export class SiteError extends Error {
   constructor(site, code, detail = "") { super(code === "QUOTA" ? `โควตาค้นรูปของ ${site} เดือนนี้หมดแล้ว (QUOTA)` : code === "KEY" ? `SerpApi key ใช้ไม่ได้ ไปที่ตั้งค่าแล้ววาง key ใหม่ (KEY)` : `${site} ใช้ไม่ได้ชั่วคราว (${code})`); this.site = site; this.code = code; this.detail = String(detail).slice(0, 160); }
 }
-const slow = {}; // site -> {n: timeouts in a row, until}: after four (a slow line loses one or two), stop waiting for that site for half a minute
+const slow = {}; // site -> {n: timeouts in a row, until}: after four (a slow line loses one or two), stop waiting for that site for two minutes, or until the next round
+/** Before asking a silent site again: it gets one more chance, and one more silence is enough to stop. */
+export const rested = () => { for (const k in slow) slow[k] = { n: Math.min(3, slow[k].n), until: 0 }; };
+/** Not one answer from this site, not even when asked again. */
+export const silent = (site) => slow[site]?.n > 3;
 let pages = 0; // price pages on their way
 async function http(site, url, opt = {}, ms = 20000) {
   if (slow[site]?.until > Date.now()) throw new SiteError(site, "TIMEOUT");
+  if (slow[site]?.n > 2) ms = Math.min(ms, 12000); // silent so far: a last look, not another long wait
   pages++; let timer; const ctl = new AbortController();
   // the timeout also covers the body, and works even where the Android bridge ignores AbortController
   const late = new Promise((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new SiteError(site, "TIMEOUT")); }, ms); });
@@ -18,7 +23,7 @@ async function http(site, url, opt = {}, ms = 20000) {
       if (!r.ok) throw new SiteError(site, "HTTP " + r.status, text);
       delete slow[site]; return text;
     })()]);
-  } catch (e) { if (e.code === "TIMEOUT") { const n = (slow[site]?.n || 0) + 1; slow[site] = { n, until: n > 3 ? Date.now() + 30000 : 0 }; } throw e instanceof SiteError ? e : new SiteError(site, "NET", e.message); }
+  } catch (e) { if (e.code === "TIMEOUT") { const n = (slow[site]?.n || 0) + 1; slow[site] = { n, until: n > 3 ? Date.now() + 120000 : 0 }; } throw e instanceof SiteError ? e : new SiteError(site, "NET", e.message); }
   finally { pages--; clearTimeout(timer); }
 }
 const json = (site, t) => { try { return JSON.parse(t); } catch { throw new SiteError(site, "PARSE", t); } };
@@ -97,15 +102,23 @@ export const yahoo = {
   },
   search: (q, st, n = 50) => once(`y ${st} ${n} ${q}`, async () => {
     const url = st === "sold" ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}&b=1&n=${n}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}&b=1&n=${n}`;
-    const t = await yGate(() => twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 40000)));
-    const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); if (!m) throw new SiteError(Y, "PARSE", t.slice(0, 160));
-    const j = json(Y, m[1]), s = (j.props?.initialState || j.props?.pageProps?.initialState)?.search; if (!s) throw new SiteError(Y, "PARSE", "no search");
-    return (s.items?.listing?.items || []).filter((i) => !i.isNoPrice).map((i) => ({
-      src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /USED[68]0/.test(i.itemCondition || ""), thumb: i.imageUrl || "",
-      url: i.isFleamarketItem ? `https://paypayfleamarket.yahoo.co.jp/item/${i.auctionId}` : `https://auctions.yahoo.co.jp/jp/auction/${i.auctionId}`,
-    })).filter((i) => i.price > 0);
+    let begun; const began = new Promise((r) => { begun = r; });
+    const main = yGate(() => { begun(); return twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 30000)); }).then((t) => {
+      const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); if (!m) throw new SiteError(Y, "PARSE", t.slice(0, 160));
+      const j = json(Y, m[1]), s = (j.props?.initialState || j.props?.pageProps?.initialState)?.search; if (!s) throw new SiteError(Y, "PARSE", "no search");
+      return (s.items?.listing?.items || []).filter((i) => !i.isNoPrice).map((i) => ({
+        src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /USED[68]0/.test(i.itemCondition || ""), thumb: i.imageUrl || "",
+        url: i.isFleamarketItem ? `https://paypayfleamarket.yahoo.co.jp/item/${i.auctionId}` : `https://auctions.yahoo.co.jp/jp/auction/${i.auctionId}`,
+      })).filter((i) => i.price > 0);
+    });
+    // no answer after 12 seconds, or a refusal: the Flea Market (two thirds of these listings) is asked at its own address, and whoever answers first counts
+    try { return await Promise.race([main, began.then(() => new Promise((_, no) => setTimeout(() => no(new SiteError(Y, "TIMEOUT")), 12000)))]); }
+    catch { return Promise.any([main, flea(q, st, n)]).catch(() => main); }
   }),
 };
+const F = "Yahoo Flea Market", fGate = gate(4);
+const flea = async (q, st, n) => (json(F, await fGate(() => http(F, `https://paypayfleamarket.yahoo.co.jp/api/v1/search?query=${encodeURIComponent(q)}&results=${n}&sort=ranking&order=ASC&webp=false&itemStatus=${st === "sold" ? "sold" : "open"}`, {}, 20000))).items || [])
+  .filter((i) => i.price > 0 && (i.itemStatus === "OPEN") !== (st === "sold")).map((i) => ({ src: "yahoo", id: i.id, name: i.title || "", price: Number(i.price), sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /used[68]0/i.test(i.condition || ""), thumb: (i.thumbnailImageUrl || "").replace("w=600&h=600", "w=300&h=300"), url: `https://paypayfleamarket.yahoo.co.jp/item/${i.id}` }));
 
 // ---------------------------------------------------------------- Google Lens through SerpApi (250 free searches a month)
 const L = "Google Lens", lGate = gate(5), SA = "https://serpapi.com";
@@ -126,6 +139,9 @@ export const lens = {
       return (j.visual_matches || []).map((m) => ({ title: m.title || "", link: m.link || "", site: m.source || "", thumb: m.thumbnail || "", price: m.price?.extracted_value || 0, cur: m.price?.currency || "", priceText: m.price?.value || "" }));
     });
   },
+  /** An ordinary web search, for what makers, news and shops say about an item. One search of the same monthly allowance. */
+  web: (q, apiKey) => once("g " + q, async () => { const j = await lGate(() => sa("/search.json?" + new URLSearchParams({ engine: "google", google_domain: "google.co.jp", hl: "ja", gl: "jp", q, api_key: apiKey }), {}, 40000));
+    if (!j.organic_results && j.error && !/no results|hasn't returned/i.test(j.error)) throw lErr(j.error); return (j.organic_results || []).map((o) => ({ title: o.title || "", text: o.snippet || "", link: o.link || "", site: o.source || "", date: o.date || "" })); }),
   async quota(apiKey) { const j = await sa("/account.json?" + new URLSearchParams({ api_key: apiKey }), {}, 15000); return { left: j.total_searches_left, month: j.searches_per_month }; },
 };
 
