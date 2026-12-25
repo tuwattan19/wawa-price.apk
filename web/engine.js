@@ -81,11 +81,13 @@ export async function lookup(job) {
     const ask = matches.filter((m) => m.same && !isYen(m) && shopPage(m)).slice(0, 5); await Promise.all(ask.map(async (m) => { m.ask = await shopPrice(m.link); if (m.ask.price) Object.assign(m, { price: m.ask.price, cur: "¥", priceText: "", sold: m.sold ?? m.ask.sold }); }));
     // only one or two sales behind the price: look again, this time with the clean photo and the full name of the listing that matched. Costs no Lens search.
     const v1 = verdict([...pool.values()], kw, matches);
+    // (Mercari's picture search refuses webp, so its jpeg copy is fetched)
     if (!job.query && (v1.status === "real" || v1.status === "sale" || v1.from === "look") && v1.soldN < 3) {
       step("กำลังตรวจซ้ำ…"); const by = v1.list.filter((i) => (i.sure || i.look) && i.thumb).sort((a, b) => b.sure - a.sure || b.sold - a.sold || b.pts - a.pts)[0], had = new Set(pool.keys());
       if (by) {
-        const pic = await photo(by.thumb), q = keyword([{ title: by.name }], 5)?.query, more = [];
-        if (pic && pic.size < 400000) more.push(run(mercari.byImage(pic), 1)); if (q) more.push(run(mercari.search(q, "sold", 40), 2), run(yahoo.search(q, "sold", 25), 1.8));
+        const pic = await photo(by.thumb.replace("/thumb/item/webp/", "/thumb/item/jpeg/")), q = keyword([{ title: by.name }], 5)?.query, more = [];
+        const also = (p, w) => p.then((l) => add(l, w), () => {}); // a second look that fails leaves the first answer whole
+        if (pic && pic.size < 400000 && !/webp/.test(pic.type)) more.push(also(mercari.byImage(pic), 1)); if (q) more.push(also(mercari.search(q, "sold", 40), 2), also(yahoo.search(q, "sold", 25), 1.8));
         await Promise.all(more); const extra = [...pool.entries()].filter(([k, i]) => !had.has(k) && i.thumb).map(([, i]) => i).sort((a, b) => b.w - a.w).slice(0, 40); let n = 0;
         await Promise.all(Array.from({ length: 6 }, async () => { while (n < extra.length) { const i = extra[n++], b = await photo(i.thumb); if (b) try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { /* left unproven */ } } }));
         again = true;
