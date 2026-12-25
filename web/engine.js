@@ -277,27 +277,45 @@ export function verdict(items, kw, matches) {
 /** The owner's own rule (25 Dec 2026). "high" = every past sale of this very item was dear and what is on sale now is dear too, or gone.
  *  "low" = most copies go for little, however many there are. Everything else is "check", with the reason:
  *  once = one sale only, offer = nobody bought at that price yet, cheaper = on sale now for much less, mixed = both dear and cheap sales,
- *  "alike" = dear going by similar names only, kept apart from "high" on screen (dearAlike).
+ *  "up" and "down" = not proven, but what there is points that way (leaning, dearAlike); shown apart from "high" and "low", and "down" is never called safe to skip.
  *  lack = a main site did not answer, parcel = sets with it cost far more, name = never seen in a matching picture, none = no price.
  *  lean = which way the unsettled ones point. Measured on 420 sold items: "high" (every price seen is dear) was dear 6 to 7 times in 8,
  *  "low" was dear about once in 9, so it is a hint and never a reason to skip.
  *  hot = the line in yen. maybe = something about it does reach that line, so it is worth a look first. */
 export function judge(r, hot) {
-  const j = weigh(r, hot); return (j.k === "low" || j.k === "alike") && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
+  const j = leaning(weigh(r, hot), r, hot); return j.k !== "check" && j.k !== "high" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
 }
 /** Never seen in a matching picture, yet every similar listing points one way: three sales at least, three quarters of them dear, and nobody
  *  offers one for less. 61 of the 65 items it was set on were dear. The cheap side gets no such rule: a miss there is a dear piece left behind. */
 const dearAlike = (r, hot) => { const l = (r.list || []).filter((i) => i.used), o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other); return r.words > 2 && l.length > 2 && part(l, 0.25) >= hot && o.every((i) => i.price >= hot); };
+/** The owner's rule (25 Dec 2026): two copies of this very item on sale for little, and fewer people asking a dear price, means it can be had cheaply, whatever it once went for. */
+const cheapNow = (r, hot) => { const o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other && !i.recolor && (i.sure || i.look)), n = o.filter((i) => i.price < 0.7 * hot).length; return n > 1 && o.filter((i) => i.price >= hot).length < n; };
+/** The owner wants few things left to look up (25 Dec 2026). Set on 696 sold items: "up" was dear 4 times in 5; "down" was dear 1 time in 12.
+ *  What people ask for now has to agree, which is what gave most of the wrong ones away. */
+function leaning(j, r, hot) {
+  if (/^(mixed|cheaper|once|offer)$/.test(j.by) && cheapNow(r, hot)) return { ...j, k: "low", by: "now" };
+  if (j.k !== "check" || !/^(name|once|offer|kinds)$/.test(j.by)) return j;
+  const l = r.list || [], used = l.filter((i) => i.used), o = l.filter((i) => !i.sold && !i.lot && !i.other), ask = o.length ? part(o, 0.5) : null;
+  if (r.price >= hot && !(ask < 0.7 * hot && ask !== null)) return { ...j, k: "up" };
+  if (j.lean === "low" && !(ask >= hot) && (used.length < 3 || part(used, 0.9) < 1.25 * hot)) return { ...j, k: "down" };
+  if (j.by === "name" && r.price < 0.5 * hot && !(ask >= 0.7 * hot)) return { ...j, k: "down" }; // a few dear ones among them, yet most go for little and nobody asks much
+  return j;
+}
 function weigh(r, hot) {
   if (!r || r.status === "none") return { k: "check", by: "none", maybe: false, lean: "" };
   const lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, same = r.saleFrom !== "name" ? r.sale : null, sold = r.status !== "sale";
   const maybe = Math.max(r.price, hi, same?.price || 0, r.parcel || 0, r.kinds ? Math.max(...Object.values(r.kinds)) : 0, r.choose ? Math.max(...r.lines.map((l) => l.price)) : 0, (r.rare?.price || 0) / 1.5) >= hot, lean = lo >= hot ? "high" : maybe ? "mid" : "low", is = (k, by = "") => ({ k, by, maybe, lean });
   if (r.kinds) return maybe ? is("check", "kinds") : is("low");
-  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return dearAlike(r, hot) ? is("alike", "alike") : is("check", "name");
+  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return dearAlike(r, hot) ? is("up", "alike") : is("check", "name");
   if (r.choose) return maybe ? is("check", "lines") : is("low");
   if (r.parcel) return is("check", "parcel");
   if (!sold) return r.price >= hot ? is("check", "offer") : r.past && r.offers < 2 ? is("check", "mixed") : is("low");
   if (r.price >= hot) return r.soldN < 2 ? is("check", "once") : same && same.price < 0.7 * hot ? is("check", "cheaper") : lo < hot ? is("check", "mixed") : is("high");
   return hi >= hot ? is("check", "mixed") : r.soldN < 2 && !(same && same.price < hot) && r.from !== "line" ? is("check", "once") : is("low");
+}
+/** What the two main sites gave, for the note that says why an item looks dear or cheap: per site the listings of this very item, else those sharing its name. */
+export function seen(r, hot) {
+  const all = (r.list || []).filter((i) => !i.lot && !i.other), mine = all.filter((i) => (i.sure || i.look) && !i.recolor), exact = mine.length > 0, l = exact ? mine : all.filter((i) => i.used || !i.sold);
+  return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"]].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => e.site.startsWith(name)) }; }) };
 }
 export const bucket = (r, hot) => judge(r, hot).k;
