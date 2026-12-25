@@ -306,7 +306,7 @@ function storyHtml(row) {
 /** Sites the app may not read, one tap away with the name filled in; Suruga-ya's price when Google Lens brought it along. */
 function elseHtml(r) {
   const q = encodeURIComponent(r.query || ""); if (!q) return ""; const l = r.lens.filter((m) => shopOf(m) === "Suruga-ya" && isYen(m)), m = l.find((x) => x.same) || l[0], a = (u, n, t) => `<a href="${web(u)}" target="_blank" rel="noreferrer noopener">${n}<small>${t}</small></a>`;
-  return `<h2>ค้นต่อเองที่เว็บอื่น <small>ใส่ชื่อให้แล้ว</small></h2><div class="go">${m ? a(m.link, `Suruga-ya ${yen(m.price)}`, m.same ? "รูปตรง" : "ของคล้าย จาก Google Lens") : a(`https://www.suruga-ya.jp/search?category=&search_word=${q}`, "Suruga-ya", "เว็บไม่ให้แอปดูราคา แตะดูเอง")}${a(`https://fril.jp/s?query=${q}`, "Rakuma", "แตะดูเอง")}</div>`;
+  return `<h2>ค้นต่อเองที่เว็บอื่น <small>ใส่ชื่อให้แล้ว</small></h2><div class="go more">${r.shops?.some((s) => s.shop === "Suruga-ya") ? "" : m ? a(m.link, `Suruga-ya ${yen(m.price)}`, m.same ? "รูปตรง" : "ของคล้าย จาก Google Lens") : a(`https://www.suruga-ya.jp/search?category=&search_word=${q}`, "Suruga-ya", "เว็บไม่ให้แอปดูราคา แตะดูเอง")}${a(`https://fril.jp/s?query=${q}`, "Rakuma", "แตะดูเอง")}</div>`;
 }
 /** Strike out listings that are something else: the price is worked out again at once, without a new search. */
 const cutHtml = (row) => !row.r.base || !row.r.list.length ? "" : cut ? `<div class="cutbar"><span>แตะรูปที่ไม่ใช่ชิ้นนี้${row.no?.length ? ` ตัดไป ${row.no.length}` : ""}</span>${row.no?.length ? `<button class="icon" data-a="uncut">เอากลับ</button>` : ""}<button class="icon done" data-a="cut">เสร็จแล้ว</button></div>`
