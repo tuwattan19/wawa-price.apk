@@ -164,7 +164,7 @@ export function verdict(items, kw, matches) {
   const whole = items.filter((i) => !JUNK.test(i.name) && !i.poor); if (whole.filter((i) => i.sold).length > 2) items = whole; // damaged copies sell for less
   const words = kw?.words || [], same = items.filter(isSame).sort((a, b) => b.pts - a.pts);
   // a frame shared by a whole series makes a sister item pass the picture check by a hair: when its name also lacks part of ours, it is that sister
-  const sister = (i) => !exact(i) && i.pts < 20 && words.length > 2 && textMatch(i.name, words) < 1, recolor = (i) => i.hue || hueClash(i.name, words);
+  const sister = (i) => !exact(i) && (i.pts < 20 || i.cover < 0.44) && (words.length > 2 ? textMatch(i.name, words) < 1 : i.cover < 0.44), recolor = (i) => i.hue || hueClash(i.name, words);
   const one = (i) => !isLot(i.name) && !isDeal(i.name), vague = isVague(words);
   // the same artwork is often sold as a card, a tapestry and a badge: keep the kind of goods most sources name
   const type = kindVote(matches) || typeOf(same.find((i) => exact(i) && i.pts >= 28 && typeOf(i.name))?.name) || itemType([...matches.slice(0, 12).map((m) => m.title), ...same.slice(0, 6).map((i) => i.name)]) || typeOf(kw?.title);
