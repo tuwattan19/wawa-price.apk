@@ -295,7 +295,7 @@ const cheapNow = (r, hot) => { const o = (r.list || []).filter((i) => !i.sold &&
 function leaning(j, r, hot) {
   if (/^(mixed|cheaper|once|offer)$/.test(j.by) && cheapNow(r, hot)) return { ...j, k: "low", by: "now" };
   if (j.k !== "check" || !/^(name|once|offer|kinds)$/.test(j.by)) return j;
-  const l = r.list || [], used = l.filter((i) => i.used), o = l.filter((i) => !i.sold && !i.lot && !i.other), ask = o.length ? part(o, 0.5) : null;
+  const l = r.list || [], used = l.filter((i) => i.used), on = l.filter((i) => !i.sold && !i.lot && !i.other), own = on.filter((i) => i.sure || i.look), o = own.length ? own : on, ask = o.length ? part(o, 0.5) : null;
   if (r.price >= hot && !(ask < 0.7 * hot && ask !== null)) return { ...j, k: "up" };
   if (j.lean === "low" && !(ask >= hot) && (used.length < 3 || part(used, 0.9) < 1.25 * hot)) return { ...j, k: "down" };
   if (j.by === "name" && r.price < 0.5 * hot && !(ask >= 0.7 * hot)) return { ...j, k: "down" }; // a few dear ones among them, yet most go for little and nobody asks much
