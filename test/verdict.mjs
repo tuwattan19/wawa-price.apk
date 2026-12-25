@@ -62,3 +62,6 @@ console.log("dear or cheap ok");
 // the note that says where the answer comes from
 { const { seen } = await import("../web/engine.js"), r = verdict([it(5000, true, undefined, same), it(900, false, undefined, same), it(700, false)], kw, []), n = seen({ ...r, errs: [{ site: "Yahoo Japan" }] }, 2000); assert.deepEqual([n.exact, n.n, n.dear, n.sites[0].sold, n.sites[0].sale, n.sites[1].down], [true, 2, 1, 1, 1, true]);
   const m = seen(verdict([it(500, true), it(600, true)], kw, []), 2000); assert.deepEqual([m.exact, m.n, m.sites[0].n, m.sites[1].n], [false, 2, 2, 0]); assert.equal(seen({ status: "none" }, 2000).n, 0); console.log("note ok"); }
+// pictures to compare by eye: both price levels, never when the very item was found
+{ const { rivals } = await import("../web/engine.js"), T = (p, n, x) => it(p, true, "ワンピース ルフィ フィギュア " + n, { thumb: "t", ...x }), l = [1, 2, 3, 4].map((n) => T(1500, n)).concat([1, 2, 3, 4].map((n) => T(2600, "d" + n)));
+  const p = rivals(verdict(l, kw, []), 2000).map((i) => i.price); assert.deepEqual(p, [2600, 2600, 2600, 1500, 1500, 1500]); assert.equal(rivals(verdict([...l, T(900, "x", same)], kw, []), 2000).length, 0); console.log("compare ok"); }

@@ -318,4 +318,10 @@ export function seen(r, hot) {
   const all = (r.list || []).filter((i) => !i.lot && !i.other), mine = all.filter((i) => (i.sure || i.look) && !i.recolor), exact = mine.length > 0, l = exact ? mine : all.filter((i) => i.used || !i.sold);
   return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"]].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => e.site.startsWith(name)) }; }) };
 }
+/** No matching picture: the likeliest listings of each price level, three dear and three cheap at most, for the owner's eyes to match against the item. */
+export function rivals(r, hot) {
+  if (seen(r, hot).exact) return []; const l = (r.list || []).filter((i) => !i.lot && !i.other && i.thumb && (i.used || !i.sold)).sort((a, b) => (b.pts || 0) - (a.pts || 0) || (a.lens ?? 99) - (b.lens ?? 99) || b.sold - a.sold);
+  const pick = (f) => { const out = []; for (const i of l.filter(f)) if (out.length < 3 && !out.some((x) => x.name === i.name)) out.push(i); return out; }, a = pick((i) => i.price >= hot), b = pick((i) => i.price < hot);
+  return a.length + b.length < 2 ? [] : seen(r, hot).dear * 2 >= seen(r, hot).n ? [...a, ...b] : [...b, ...a]; // the commoner level first
+}
 export const bucket = (r, hot) => judge(r, hot).k;

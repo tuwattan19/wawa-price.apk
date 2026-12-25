@@ -1,6 +1,6 @@
 // Screens: home -> photo with boxes -> table -> one item. Back walks the same path in reverse.
 import { lens, mercari, yahoo, shopPrice, inYen } from "./sources.js";
-import { lookup, siteRank, isYen, shopPage, pickLine, bucket, judge, seen } from "./engine.js";
+import { lookup, siteRank, isYen, shopPage, pickLine, bucket, judge, seen, rivals } from "./engine.js";
 
 const COLORS = ["#1a73e8", "#1e8e3e", "#e8710a", "#a142f4", "#d93025", "#00838f", "#c2185b", "#6d4c41", "#3949ab", "#7c8500", "#ad1457", "#00695c"];
 const color = (i) => i < COLORS.length ? COLORS[i] : `hsl(${(i * 137.5) % 360} 70% 38%)`;
@@ -255,7 +255,7 @@ function grid(id, title, list, count, n = 45) {
 /** Where the answer comes from, in counts, so the owner can weigh it. */
 function noteHtml(r) {
   const s = seen(r, S.hot), at = (x) => x.down ? `${x.name} ยังไม่ตอบ` : !x.n ? `${x.name} ไม่เจอ` : s.exact ? `${x.name} เจอ${x.n < 2 ? "แค่" : ""} ${x.n} รายการ (${[x.sold && `ขายแล้ว ${x.sold}`, x.sale && `ยังขายอยู่ ${x.sale}`].filter(Boolean).join(" ")})` : `${x.name} เจอ ${x.n} รายการ`;
-  return `<span class="from">${s.exact ? "ค้นหาชิ้นนี้" : "ไม่เจอชิ้นที่รูปตรง ค้นจากชื่อคล้าย"}<br>${s.sites.map(at).join("<br>")}${s.n > 1 ? `<br>ราคา ${yen(S.hot)} ขึ้นไป ${s.dear} รายการ ต่ำกว่านั้น ${s.n - s.dear} รายการ` : ""}</span>`;
+  return `<span class="from">${s.exact ? "ค้นหาชิ้นนี้" : "ไม่เจอชิ้นที่รูปตรง ค้นจากชื่อคล้าย"}<br>${s.sites.map(at).join("<br>")}${s.n > 1 ? `<br>${!s.dear ? `ทุกรายการต่ำกว่า ${yen(S.hot)}` : s.dear === s.n ? `ทุกรายการ ${yen(S.hot)} ขึ้นไป` : `ราคา ${yen(S.hot)} ขึ้นไป ${s.dear} รายการ ต่ำกว่านั้น ${s.n - s.dear} รายการ`}` : ""}</span>`;
 }
 /** The same in a few words for the table. */
 const noteShort = (r) => { const s = seen(r, S.hot); return !s.n ? "" : s.exact ? `${s.sites.filter((x) => x.n).map((x) => `${x.name} เจอ${x.n < 2 ? "แค่" : ""} ${x.n}`).join(" ")} รายการ` : "เจอแค่ชื่อคล้าย"; };
@@ -263,13 +263,18 @@ function kindHtml(r) {
   const j = judge(r, S.hot), t = { high: ["น่าจะแพง", `ชิ้นเดียวกันที่เคยขายได้ ราคาสูงทุกครั้ง${onSale(r) ? " ที่ขายอยู่ตอนนี้ส่วนใหญ่ก็แพง" : ""}`], up: ["มีแววแพง ยังไม่ยืนยัน", `${j.by === "alike" ? "ของชื่อคล้ายกันขายได้แพงเกือบทั้งหมด แต่ยังไม่เจอรูปที่ตรง" : CHECK[j.by]?.[1] || "ราคากลางของชื่อคล้ายกันอยู่ในกลุ่มแพง แต่ยังไม่เจอรูปที่ตรง"} เปิดเทียบรูปก่อนตัดสินใจ`], down: ["มีแววถูก ยังไม่ยืนยัน", `${CHECK[j.by]?.[1] || "ของชื่อคล้ายกันส่วนใหญ่ขายถูก แต่ยังไม่เจอรูปที่ตรง"} ถ้าดูแล้วเหมือนของพิเศษหรือรุ่นหายาก ให้เปิดดูก่อน`], check: [`ต้องดูเอง${(j.by !== "lack" && { high: " มีแววแพง", mid: " ก้ำกึ่ง", low: " อาจถูก" }[j.lean]) || ""}`, CHECK[j.by]?.[1] || (j.by === "none" ? "ยังไม่มีราคาให้เทียบ" : "ยังไม่เจอประกาศที่รูปตรง ราคานี้มาจากของที่ใกล้เคียง")], low: ["น่าจะถูก ข้ามได้", j.by === "now" ? "ตอนนี้มีคนขายชิ้นเดียวกันราคาถูกอย่างน้อย 2 รายการ แม้เคยขายได้แพงหรือมีคนตั้งแพงอยู่" : r.status === "sale" ? "ตอนนี้มีคนขายของที่รูปตรงกันในราคานี้" : "ส่วนใหญ่ขายกันราคานี้"] }[j.k];
   return `<div class="kind k-${j.k}"><b>${t[0]}</b><span>${t[1]}</span>${noteHtml(r)}</div>`;
 }
+/** The owner's eyes settle what the picture check could not: the item is shown right above these. */
+function rivalsHtml(r) {
+  const l = rivals(r, S.hot); if (!l.length) return "";
+  return `<h2 id="rivals">เทียบรูปกับของในมือ <small>เหมือนอันไหน ราคาก็ราวนั้น</small></h2><div class="grid">${l.map(cell).join("")}</div><div class="tip">ไม่เหมือนสักอัน และมีกล่องหรือป้าย ลองถ่ายด้านที่มีบาร์โค้ด</div>`;
+}
 function itemHtml(row) {
   const r = row.r || { status: "none", list: [], lens: [], errs: [], title: "" }, L = r.list, q = r.query || r.title, mine = L.filter((i) => !i.other && !i.lot), lot = L.filter((i) => i.lot).sort((a, b) => (b.pts >= 8) - (a.pts >= 8) || b.price - a.price), sold = mine.filter((i) => i.sold).sort((a, b) => b.price - a.price), sale = mine.filter((i) => !i.sold).sort((a, b) => a.price - b.price);
   const range = !r.unsure && r.status !== "sale" && r.high > r.low ? `ต่ำสุด ${yen(r.low)} (${thb(r.low)})<br>สูงสุด ${yen(r.high)} (${thb(r.high)})` : "";
   const lensList = [...r.lens].map((m, n) => ({ m, n })).sort((a, b) => siteRank(a.m) - siteRank(b.m) || a.n - b.n);
   return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ตาราง</button><b>ชิ้นที่ ${row.i + 1}</b></div>
     ${row.done ? kindHtml(r) : ""}<div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r, true) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}<div class="sub green">${r.sale ? (r.saleFrom === "name" ? "ยังขายอยู่ ถูกสุดที่ชื่อคล้าย" : "ยังขายอยู่ ถูกสุด") + ` ${yen(r.sale.price)} (${thb(r.sale.price)})` : "ยังขายอยู่: ไม่พบ"}</div></div></div>
-    ${row.done ? aboutHtml(r) : ""}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
+    ${row.done ? rivalsHtml(r) + aboutHtml(r) : ""}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
     ${r.kinds ? `<div class="note ok">ลายเดียวกันมีขายหลายแบบ: ${Object.entries(r.kinds).map(([k, v]) => `${esc(k)} ${yen(v)}`).join(", ")}</div>` : ""}
     ${r.lines && row.done ? `<h2 id="lines">ของในมือคือรุ่นไหน <small>แตะเลือก ราคาจะเปลี่ยนตาม</small></h2><div class="grid lines">${r.lines.map((l) => `<button class="cell${l.line === (r.picked || (r.choose ? "" : r.line)) ? " on" : ""}" data-line="${esc(l.line)}"><span class="ph"><img src="${web(l.thumb)}" loading="lazy" alt=""></span><b>≈${yen(l.price)}</b><small>${esc(LINE(l.line))}</small></button>`).join("")}</div>` : ""}
     ${r.errs.map((e) => `<div class="note">${esc(e.message)}</div>`).join("")}
