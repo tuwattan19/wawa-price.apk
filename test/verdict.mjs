@@ -35,3 +35,16 @@ console.log("buttons ok");
   v = verdict([it(3800, true, undefined, { lens: 17 }), ...[5000, 5500, 6000, 7000, 8000].map((p) => it(p, true))], kw, []); assert.deepEqual([v.price, v.why], [5500, "name"]); // one far-down match does not beat the group
   assert.deepEqual(about(["一番くじ A賞", "一番くじ ルフィ", "ルフィ"]), ["kuji"]); assert.deepEqual(about(["限定 ルフィ", "ルフィ", "ルフィ 2"]), []); }
 console.log("reasons ok");
+
+// the owner's rule for dear / look yourself / cheap (25 Dec 2026)
+{ const { judge, pieces } = await import("../web/engine.js"), S = (p, x = same) => it(p, true, undefined, x), O = (p, x = same) => it(p, false, undefined, x), j = (l) => { const r = verdict(l, kw, []), a = judge(r, 2000); return [a.k, a.by, a.maybe, r.price]; };
+  assert.deepEqual(j([S(5000), S(6000), O(7000)]), ["high", "", true, 5000]); assert.deepEqual(j([S(5000), S(6000)]), ["high", "", true, 5000]); // dear every time, dear or gone now
+  assert.deepEqual(j([S(300), S(400), ...Array(30).fill(0).map(() => O(300))]).slice(0, 2), ["low", ""]); // many copies do not make it dear
+  assert.deepEqual(j([O(10000)]), ["check", "offer", true, 10000]); assert.deepEqual(j([S(15500)]), ["check", "once", true, 15500]); // one asking price, one sale
+  assert.deepEqual(j([S(5000), S(6000), O(1000)]).slice(0, 3), ["check", "cheaper", true]); assert.deepEqual(j([S(900), S(5000)]).slice(0, 3), ["check", "mixed", true]);
+  { const r = verdict([S(30000), O(3000), O(3200)], kw, []); assert.deepEqual([r.status, r.price, r.past.price], ["sale", 3000, 30000]); } // what several people ask now beats one odd sale, which is still mentioned
+  assert.deepEqual(j([it(500, true), it(600, true), it(700, true)]).slice(0, 2), ["check", "name"]); // a name alone never makes it cheap
+  { const set = it(9000, true, "ワンピース ルフィ フィギュア 5点セット", same), r = verdict([S(800), set], kw, []); assert.deepEqual([r.price, r.parcel, judge(r, 2000).by, r.list.filter((i) => i.lot).map((i) => i.pcs)], [800, 9000, "parcel", [5]]); } // a parcel is shown apart, never in the price
+  assert.deepEqual([pieces("缶バッジ 3点セット"), pieces("全12種 コンプ"), pieces("1点のみ"), pieces("3点目")], [3, 12, 0, 0]);
+  { const r = verdict([S(4000, { ...same, hue: true })], kw, []); assert.deepEqual([r.status, r.why, judge(r, 2000).k, r.list[0].recolor], ["est", "recolor", "check", true]); } } // the same drawing in another colour
+console.log("dear or cheap ok");

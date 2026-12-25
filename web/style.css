@@ -82,3 +82,11 @@ h2, h3, #lines { scroll-margin-top:76px; } h3 { font-size:16px; margin:14px 12px
 .about { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:4px 10px 10px; font-size:17px; }
 .about ul { margin:6px 0 0; padding-left:20px; }
 .lack { color:var(--red); font-weight:600; }
+.next { background:var(--card); border:2px solid #b7791f; border-radius:12px; margin:4px 10px 10px; padding:10px 0 0; font-size:17px; overflow:hidden; } .next > b, .next > p { display:block; margin:0 12px 6px; }
+.next .list { border-top:1px solid var(--line); } .li .same { color:#1a6b3c; }
+.kind { margin:8px 10px 4px; padding:9px 12px; border-radius:12px; display:flex; flex-wrap:wrap; gap:2px 10px; align-items:baseline; font-size:16px; } .kind b { font-size:21px; }
+.k-high { background:#fbe3df; color:#7a1a14; } .k-check { background:#fbf0d6; color:#5e4200; } .k-low { background:#e8f3ec; color:#17512e; }
+tr.brief .pic { width:52px; height:52px; } tr.brief .yen { font-size:19px; } tr.brief td { padding-top:5px; padding-bottom:5px; } tr.brief .tag { display:none; }
+/* still being searched: pale until it settles */
+tr.soft .yen, tr.soft .thb, tr.soft .tag, tr.soft .sub, tr.soft .src { opacity:.4; } .chip { display:inline-block; border-radius:8px; padding:2px 8px; font-size:14px; font-weight:800; margin-bottom:4px; } .why { color:#7a4a00; font-weight:600; }
+table .src { min-height:38px; padding:2px 0; }

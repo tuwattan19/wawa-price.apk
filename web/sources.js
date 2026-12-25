@@ -54,7 +54,7 @@ const cond = (keyword, status, sort, order) => ({
   itemConditionId: [], shippingPayerId: [], shippingFromArea: [], shippingMethod: [], colorId: [], hasCoupon: false, attributes: [], itemTypes: [], skuIds: [], shopIds: [], excludeShippingMethodIds: [],
 });
 const mItem = (i) => ({
-  src: "mercari", id: i.id, name: i.name || "", price: Number(i.price), sold: /SOLD|TRADING/i.test(i.status || ""), thumb: (i.thumbnails || [])[0] || "",
+  src: "mercari", id: i.id, name: i.name || "", price: Number(i.price), sold: /SOLD|TRADING/i.test(i.status || ""), at: Number(i.updated) * 1000 || 0, poor: Number(i.itemConditionId) > 4, thumb: (i.thumbnails || [])[0] || "",
   url: `https://jp.mercari.com/${i.itemType === "ITEM_TYPE_BEYOND" ? "shops/product" : "item"}/${i.id}`,
 });
 const mList = (j) => { if (!Array.isArray(j.items)) throw new SiteError(M, "PARSE", JSON.stringify(j)); return j.items.filter((i) => !i.isNoPrice && Number(i.price) > 0).map(mItem); };
@@ -99,7 +99,7 @@ export const yahoo = {
     const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); if (!m) throw new SiteError(Y, "PARSE", t.slice(0, 160));
     const j = json(Y, m[1]), s = (j.props?.initialState || j.props?.pageProps?.initialState)?.search; if (!s) throw new SiteError(Y, "PARSE", "no search");
     return (s.items?.listing?.items || []).filter((i) => !i.isNoPrice).map((i) => ({
-      src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", thumb: i.imageUrl || "",
+      src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /USED[68]0/.test(i.itemCondition || ""), thumb: i.imageUrl || "",
       url: i.isFleamarketItem ? `https://paypayfleamarket.yahoo.co.jp/item/${i.auctionId}` : `https://auctions.yahoo.co.jp/jp/auction/${i.auctionId}`,
     })).filter((i) => i.price > 0);
   }),
@@ -126,6 +126,21 @@ export const lens = {
   },
   async quota(apiKey) { const j = await sa("/account.json?" + new URLSearchParams({ api_key: apiKey }), {}, 15000); return { left: j.total_searches_left, month: j.searches_per_month }; },
 };
+
+/** Yen for one unit of other money, today's rate, or {} when it cannot be had: then the foreign price is shown as it is. */
+const rates = () => once("rates", async () => { try { const j = await (await fetch("https://open.er-api.com/v6/latest/JPY")).json(), o = {}; for (const c in j.rates) o[c] = 1 / j.rates[c]; return o.USD ? o : null; } catch { return null; } }).then((r) => r || {});
+export const inYen = async (price, cur) => { const r = cur === "JPY" ? 1 : (await rates())[cur]; return r ? Math.round(price * r) : 0; };
+const sGate = gate(4);
+/** What the page behind a Lens link asks: {price (yen), sold, from ("USD 12" when converted)} or {no: "block" | "none" | "net"}. */
+export const shopPrice = (url) => once("p " + url, async () => {
+  const [, a, b] = url.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)|paypayfleamarket\.yahoo\.co\.jp\/item\/(\w+)/) || [];
+  if (a || b) { const i = await (a ? mercari.get(a) : yahoo.get(b)); return i ? { price: i.price, sold: i.sold } : { no: "none" }; }
+  try {
+    const t = await sGate(() => Promise.race([fetch(url, { headers: { "accept-language": "ja" } }).then(async (r) => (r.ok ? r.text() : r.status === 404 || r.status === 410 ? "" : null)), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 15000))]));
+    if (t === null) return { no: "block" }; const p = pagePrice(t, url); if (!p) return { no: "none" };
+    const y = await inYen(p.price, p.cur); return { price: y, sold: p.sold, from: p.cur === "JPY" ? "" : `${p.cur} ${p.price.toLocaleString("en-US")}` };
+  } catch { return { no: "net" }; }
+});
 
 /** True only when the page says it no longer exists. A shop that blocks programs (Suruga-ya) still opens in the browser. */
 export const gone = (url, ms = 6000) => Promise.race([fetch(url).then((r) => r.status === 404 || r.status === 410, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
