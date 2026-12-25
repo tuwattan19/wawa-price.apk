@@ -152,5 +152,9 @@ export function pagePrice(html, url = "") {
   const meta = out(get(/:price:amount|"product:price"/i), get(/price:currency|pricecurrency/i), get(/availability/i)); if (meta) return meta;
   // 3 microdata, also when the number is the element's text
   const at = html.search(/itemprop\s*=\s*["']price["']/i); if (at > 0) { const tag = html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1), r = out(attr(tag, "content") || html.slice(at + tag.length - (at - html.lastIndexOf("<", at)), at + 400).match(/^[^<\d]*([\d,，]+)/)?.[1], get(/pricecurrency/i), get(/availability/i)); if (r) return r; }
-  return null;
+  // 4 the few big shops that only print it, each at a known place
+  const own = OWN.find(([re]) => re.test(url)); if (own) { const m = plain(html).match(own[1]); if (m) return out(m[1], "JPY"); }
+  // 5 one single tax-included price on the whole page can only be this one
+  const all = new Set([...plain(html).normalize("NFKC").matchAll(/([\d,]{3,})\s*円\s*(?:<[^>]*>\s*)*\(\s*(?:税込|内税)/g)].map((m) => num(m[1]))); return all.size === 1 ? out([...all][0], "JPY") : null;
 }
+const OWN = [[/yodobashi\.com\/product/, /¥([\d,]+)<span class="fs10">（税込/], [/hobbystock\.jp\/item/, /productInfo__sellingPrice">\s*([\d,]+)円/], [/goodsmile\.info\/.*product/, /<dd>\s*([\d,]+)円\s*（税込）/], [/toys-zero\.com\/\?pid/, /class="price">\s*([\d,]+)円/], [/alter-web\.jp\/products/, /<td>\s*([\d,]+)円\+税/], [/amazon\.co\.jp\/.*dp\//, /id="corePrice[\s\S]{0,3000}?a-offscreen">\s*¥([\d,]+)/]];
