@@ -5,6 +5,7 @@ http.createServer((q, a) => { q.on("data", () => {}); q.on("end", () => {
   const J = (o) => { a.writeHead(200, { "content-type": "application/json" }); a.end(JSON.stringify(o)); };
   if (q.url.startsWith("/account")) return J({ total_searches_left: 200, searches_per_month: 250 });
   if (q.url.startsWith("/image")) return J({ image_id: "x" + up++ });
+  if (q.url.includes("engine=google&")) return J({ organic_results: [{ title: "公式", link: "https://natalie.mu/1", source: "ナタリー", snippet: "数量限定" }] }); // the product story
   const t = titles[Number(q.url.match(/image_id=x(\d+)/)[1]) % titles.length]; return J({ visual_matches: [0, 1, 2].map(() => ({ title: t + " - メルカリ", link: "https://jp.mercari.com/", source: "メルカリ" })) });
 }); }).listen(9000);
 fs.mkdirSync("shots", { recursive: true });
