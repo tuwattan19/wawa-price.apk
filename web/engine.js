@@ -1,6 +1,6 @@
 // One crop in, one table row out. Picture search says what it is; listing photos are then compared with the crop,
 // so a price is called "real" only when the sold listing shows the same item.
-import { mercari, yahoo, lens, photo, gone } from "./sources.js";
+import { mercari, yahoo, lens, photo, gone, shopPrice } from "./sources.js";
 import { keyword, isLot, isDeal, isMixed, median, itemType, typeOf, lineOf, textMatch, kindVote, isVague } from "./match.js";
 
 /** Measured on 16 real items against 1,500 listing photos: unrelated items share at most 5 points; a sister item with the
@@ -10,6 +10,11 @@ export const isSame = (i) => i.pts >= 8 && (i.cover >= 0.44 || i.pts >= 28);
 const exact = (i) => isSame(i) && i.cover >= 0.53;
 const maybe = (i) => i.pts >= 8 && i.cover >= 0.37 && !isSame(i);
 const alone = (i) => i.area >= 0.28;
+/** The same drawing printed in another colour. 34 photos of the same goods in all sorts of light stayed below 11.2 and 2.2. */
+const otherHue = (c) => !!c.tint && (c.tint.left > 14 || c.tint.gain > 2.4);
+const HUES = [/赤|レッド|\bred\b/i, /青|ブルー|\bblue\b/i, /緑|グリーン|\bgreen\b/i, /黄|イエロー|yellow/i, /ピンク|桃色|pink/i, /紫|パープル|purple/i, /黒|ブラック|black/i, /白|ホワイト|white/i, /金色|ゴールド|gold/i, /銀色|シルバー|silver/i, /オレンジ|orange/i], hueOf = (t) => HUES.map((re, n) => (re.test(t) ? n : -1)).filter((n) => n >= 0);
+/** The agreed name says one colour and this listing says only another. */
+const hueClash = (name, words) => { const a = hueOf(words.join(" ")), b = hueOf(name); return a.length > 0 && b.length > 0 && !a.some((x) => b.includes(x)); };
 
 const JP2 = [[/mercari|メルカリ/i, 0], [/yahoo|ヤフオク|フリマ/i, 1], [/suruga|駿河屋/i, 2], [/ラクマ|fril|rakuma|らしんばん|lashinbang|mandarake|まんだらけ|ハードオフ|オフモール|netmall|ブックオフ|bookoff|オークフリー|aucfree|セカスト|2ndstreet|とらのあな|toranoana|melonbooks|k-books|jungle|amiami|あみあみ/i, 3], [/ebay/i, 9], [/facebook|instagram|pinterest|twitter|x\.com|youtube|tiktok|reddit/i, 8]];
 /** Order of the other sites: Mercari, Yahoo, Suruga-ya, Japanese second-hand shops, other Japanese sites, the rest, eBay last. */
@@ -18,6 +23,7 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
 
 /**
  * job.matches = an earlier Lens answer to reuse, so a retry costs no quota.
+ * job.deep = few things in the photo: compare more pictures for each.
  * job = {blob (crop), small (≤400px crop), key (SerpApi), cmp:{ref,same,drop}, onStep(text)}
  * shops = one listing per site whose picture shows this very item (alone or in a set); a site without one is left out.
  * Returns {title, query, shops, status, price, low, high, soldN, sale, saleSure, saleN, list, lens, errs, via}
@@ -25,9 +31,9 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
  * from = what the price rests on: "photo" (picture compared here), "look" (listings Lens calls the same thing), "listing" (similar titles), "site" (other shops).
  */
 export async function lookup(job) {
-  const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "" }); };
+  const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "", site: e.site || "" }); };
   const ref = "r" + Math.random(), step = job.onStep || (() => {});
-  let matches = [], kw = null, via = "lens"; const pool = new Map();
+  let matches = [], kw = null, via = "lens", again = false; const pool = new Map();
   const add = (list, w) => list.forEach((i, n) => { const k = i.src + i.id, s = w - n * 0.01, o = pool.get(k); if (!o) pool.set(k, { ...i, w: s, pts: -1 }); else { o.w = Math.max(o.w, s) + 0.2; o.lens ??= i.lens; } });
   await job.cmp.ref(ref, job.small);
   const run = (p, w) => p.then((l) => add(l, w), fail), pics = run(mercari.byImage(job.small), 0.6); // needs no words, so it runs while Lens is thinking
@@ -38,16 +44,25 @@ export async function lookup(job) {
       if (job.matches) matches = job.matches; else try { matches = await lens.search(job.blob, job.key); } catch (e) { fail(e); via = ""; }
       // Lens cuts titles short and rarely knows the price: read the listings it points at
       const seen = new Set(), read = matches.map((m, n) => { const [, a, b] = m.link.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)|paypayfleamarket\.yahoo\.co\.jp\/item\/(\w+)/) || [], id = a || b; return !id || seen.has(id) || !seen.add(id) || seen.size > 14 ? null : { n, get: a ? mercari.get(a) : yahoo.get(b) }; }).filter(Boolean);
-      matches = [...matches]; await Promise.all(read.map(async ({ n, get }) => { const i = await get; if (i) { matches[n] = { ...matches[n], title: i.name, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold }; add([{ ...i, lens: n }], 6); } }));
+      matches = [...matches];
+      // the small pictures Lens sends along: those that are this very item say best what it is called and what kind of goods it is
+      const look = async (n) => { const b = matches[n].pts === undefined && matches[n].thumb && (await photo(matches[n].thumb, 6000)); if (b) try { const c = await job.cmp.same(ref, b); if (c) return { n, c }; } catch { /* no picture check for this one */ } };
+      const seenPics = Promise.all(matches.slice(0, 24).map((_, n) => look(n)));
+      await Promise.all(read.map(async ({ n, get }) => { const i = await get; if (i) { matches[n] = { ...matches[n], title: i.name, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold }; add([{ ...i, lens: n }], 6); } }));
+      for (const x of await seenPics) if (x) matches[x.n] = { ...matches[x.n], pts: x.c.n, cover: x.c.cover, area: x.c.area, same: isSame({ pts: x.c.n, cover: x.c.cover }) };
       kw = keyword(matches);
     }
     step("กำลังหาราคา…");
     const jobs = [pics], find = (p, w) => jobs.push(run(p, w));
     if (kw) {
       const [q1, ...rest] = queries(kw);
-      find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale"), 3.2);
+      find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale", 30), 3.2);
       if (itemType(matches.slice(0, 12).map((m) => m.title)) === "フィギュア" || kw.line) otherLines(kw, matches).forEach((l) => find(mercari.search(`${l} ${kw.words.filter((w) => !typeOf(w) && !lineOf(w)).slice(0, 2).join(" ")}`, "sold", 30), 0.5));
-      rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold"), 2.6 - i * 0.5); });
+      // Lens names two kinds of goods for one picture: look for both, the pictures decide
+      const base = kw.words.filter((w) => !typeOf(w))[0]; if (base && kw.kinds?.length > 1) kw.kinds.forEach((k) => { find(mercari.search(`${base} ${k}`, "sold"), 2.8); find(mercari.search(`${base} ${k}`, "sale"), 2.6); find(yahoo.search(`${base} ${k}`, "sale", 30), 2.4); });
+      // the name used by shops showing this very picture
+      matches.filter((m) => m.same).slice(0, 2).map((m) => keyword([m], 4)?.query).filter((q) => q && ![q1, ...rest].includes(q)).forEach((q) => { find(mercari.search(q, "sold", 30), 3.6); find(mercari.search(q, "sale", 30), 3.4); });
+      rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold", 25), 2.6 - i * 0.5); });
     }
     await Promise.all(jobs);
     // shop pages on Mercari cannot be read one by one, but the search brings the same listing
@@ -55,19 +70,43 @@ export async function lookup(job) {
     step("กำลังเทียบรูป…");
     const words = kw?.words || [];
     const ranked = [...pool.values()].filter((i) => i.thumb).map((i) => ({ i, r: i.w + 3 * rare(i.name, words) - (isLot(i.name) ? 0.8 : 0) })).sort((a, b) => b.r - a.r);
-    const all = [...ranked.filter((x) => x.i.sold).slice(0, 42), ...ranked.filter((x) => !x.i.sold).slice(0, 30)].sort((a, b) => b.r - a.r);
+    const all = [...ranked.filter((x) => x.i.sold).slice(0, job.deep ? 64 : 42), ...ranked.filter((x) => !x.i.sold).slice(0, job.deep ? 44 : 30)].sort((a, b) => b.r - a.r);
     const done = () => ({ ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: matches, errs, via });
     if (job.onPart) job.onPart(done());
     // shops Lens found: their picture must pass the same check before they get a button
-    all.push(...matches.filter((m) => m.thumb && shopOf(m) && shopOf(m) !== "Mercari" && ![...pool.values()].some((i) => i.url === m.link)).slice(0, 12).map((i) => ({ i })));
-    let at = 0; const lane = async () => { while (at < all.length) { const { i } = all[at++], b = await photo(i.thumb); if (b) { try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area }); } catch { i.pts = -1; } } if (job.onPart && at % 12 === 0) job.onPart(done()); } };
+    all.push(...matches.filter((m) => m.thumb && m.pts === undefined && shopOf(m) && shopOf(m) !== "Mercari" && ![...pool.values()].some((i) => i.url === m.link)).slice(0, 12).map((i) => ({ i })));
+    let at = 0; const lane = async () => { while (at < all.length) { const { i } = all[at++], b = await photo(i.thumb); if (b) { try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { i.pts = -1; } } if (job.onPart && at % 12 === 0) job.onPart(done()); } };
     await Promise.all(Array.from({ length: 6 }, lane));
+    // shops showing this very picture: read what they ask for it
+    const ask = matches.filter((m) => m.same && !isYen(m) && shopPage(m)).slice(0, 5); await Promise.all(ask.map(async (m) => { m.ask = await shopPrice(m.link); if (m.ask.price) Object.assign(m, { price: m.ask.price, cur: "¥", priceText: "", sold: m.sold ?? m.ask.sold }); }));
+    // only one or two sales behind the price: look again, this time with the clean photo and the full name of the listing that matched. Costs no Lens search.
+    const v1 = verdict([...pool.values()], kw, matches);
+    // (Mercari's picture search refuses webp, so its jpeg copy is fetched)
+    if (!job.query && (v1.status === "real" || v1.status === "sale" || v1.from === "look") && v1.soldN < 3) {
+      step("กำลังตรวจซ้ำ…"); const by = v1.list.filter((i) => (i.sure || i.look) && i.thumb).sort((a, b) => b.sure - a.sure || b.sold - a.sold || b.pts - a.pts)[0], had = new Set(pool.keys());
+      if (by) {
+        const pic = await photo(by.thumb.replace("/thumb/item/webp/", "/thumb/item/jpeg/")), q = keyword([{ title: by.name }], 5)?.query, more = [];
+        const also = (p, w) => p.then((l) => add(l, w), () => {}); // a second look that fails leaves the first answer whole
+        if (pic && pic.size < 400000 && !/webp/.test(pic.type)) more.push(also(mercari.byImage(pic), 1)); if (q) more.push(also(mercari.search(q, "sold", 40), 2), also(yahoo.search(q, "sold", 25), 1.8));
+        await Promise.all(more); const extra = [...pool.entries()].filter(([k, i]) => !had.has(k) && i.thumb).map(([, i]) => i).sort((a, b) => b.w - a.w).slice(0, 40); let n = 0;
+        await Promise.all(Array.from({ length: 6 }, async () => { while (n < extra.length) { const i = extra[n++], b = await photo(i.thumb); if (b) try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { /* left unproven */ } } }));
+        again = true;
+      }
+    }
   } finally { job.cmp.drop(ref); }
   const v = verdict([...pool.values()], kw, matches), shops = [];
   await Promise.all(Object.values(sellers([...pool.values()], matches, kw, v.type, v.status === "real" ? v.price / 4 : 0)).map(async (l) => { for (const s of l.slice(0, 3)) if (!s.check || !(await gone(s.url))) return shops.push(s); }));
-  return { ...v, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: matches, errs, via };
+  return { ...v, again, shops: shops.sort((a, b) => a.rank - b.rank), query: kw?.query || "", lens: matches, errs, via };
 }
 
+/** A page that may sell the thing: not a blog, news, video, social or search page. */
+export const shopPage = (m) => !!shopOf(m) || (!/facebook|instagram|pinterest|twitter|\/\/x\.com|youtube|tiktok|reddit|threads\.|ameblo|blog|news|prtimes|dengeki|famitsu|natalie|livedoor|impress|hatena|note\.com|wiki|\/search|article|review/i.test(m.link) && /^https?:\/\/[^/]+\/.*[\w-]/.test(m.link));
+/** Where to look on when the app found no exact match: up to three of the Lens pages, those showing this very picture first. [{n (index), by:"photo"|"lens"}] */
+export function nextPlaces(matches, type) {
+  const l = matches.map((m, n) => ({ m, n, by: m.same ? "photo" : "lens" })).filter(({ m, n, by }) => shopPage(m) && (by === "photo" || n < 12) && (!type || !typeOf(m.title) || typeOf(m.title) === type));
+  l.sort((a, b) => (b.by === "photo") - (a.by === "photo") || (!!type && (typeOf(b.m.title) === type) - (typeOf(a.m.title) === type)) || (siteRank(a.m) > 4) - (siteRank(b.m) > 4) || a.n - b.n);
+  const s = l.some((x) => x.by === "photo") ? l.filter((x) => x.by === "photo") : l; return s.slice(0, 3).map(({ n, by }) => ({ n, by }));
+}
 /** Name of the shop when the link is a page selling one thing there, else null (search pages, price archives, buy-back pages, news, social media). */
 const SHOPS = [["Mercari", /jp\.mercari\.com\/(item|shops\/product)\//], ["Yahoo Japan", /auctions\.yahoo\.co\.jp\/(jp\/)?auction\/|paypayfleamarket\.yahoo\.co\.jp\/item\//], ["Suruga-ya", /suruga-ya\.(jp|com\/(en|ja))\/product\//], ["Rakuma", /(item\.)?fril\.jp\/|rakuma\.rakuten\.co\.jp\/item/], ["Lashinbang", /lashinbang\.com\/products?\//], ["Mandarake", /mandarake\.co\.jp\/.*item/], ["Hard Off", /netmall\.hardoff\.co\.jp\/product\//], ["Book Off", /bookoffonline\.co\.jp\/|shopping\.bookoff\.co\.jp\/used\//], ["Toranoana", /toranoana\.jp\/.*item\//], ["Melonbooks", /melonbooks\.co\.jp\/detail/], ["AmiAmi", /amiami\.(jp|com)\/.*detail/], ["Animate", /animate-onlineshop\.jp\/.*(pd|products?)\//], ["eBay", /ebay\.[a-z.]+\/itm\//]];
 export const shopOf = (m) => SHOPS.find(([, re]) => re.test(m.url || m.link || ""))?.[0] || null;
@@ -117,24 +156,29 @@ const FACTS = [
  *  unless the price itself rests on that one listing. */
 export const about = (names, base = []) => { const t = [...new Set(names.map((n) => (n || "").normalize("NFKC")))], need = Math.max(2, t.length / 4); return FACTS.map((g) => g.find(([, re]) => t.filter((n) => re.test(n)).length >= need || base.some((n) => re.test(n.normalize("NFKC"))))?.[0]).filter(Boolean); };
 
+/** How many pieces a parcel says it holds, else 0. */
+export const pieces = (t) => { const n = [...(t || "").normalize("NFKC").matchAll(/(?<![\d.])(\d{1,3})\s*(?:点|個|枚|体|種|セット|本)(?!目)/g)].map((m) => +m[1]).filter((x) => x > 1); return n.length ? Math.max(...n) : 0; };
 const RESERVED = /^[^\s]{0,14}様(?=[\s\u3000]|$)/; // "for buyer X": a price agreed with one person, often for several things
 const JUNK = /ジャンク|難あり|訳あり|破損|欠品|欠け|空箱|箱のみ/;
 export function verdict(items, kw, matches) {
-  const whole = items.filter((i) => !JUNK.test(i.name)); if (whole.filter((i) => i.sold).length > 2) items = whole; // damaged copies sell for less
+  const whole = items.filter((i) => !JUNK.test(i.name) && !i.poor); if (whole.filter((i) => i.sold).length > 2) items = whole; // damaged copies sell for less
   const words = kw?.words || [], same = items.filter(isSame).sort((a, b) => b.pts - a.pts);
+  // a frame shared by a whole series makes a sister item pass the picture check by a hair: when its name also lacks part of ours, it is that sister
+  const sister = (i) => !exact(i) && i.pts < 20 && words.length > 2 && textMatch(i.name, words) < 1, recolor = (i) => i.hue || hueClash(i.name, words);
   const one = (i) => !isLot(i.name) && !isDeal(i.name), vague = isVague(words);
   // the same artwork is often sold as a card, a tapestry and a badge: keep the kind of goods most sources name
-  const type = kindVote(matches) || itemType([...matches.slice(0, 12).map((m) => m.title), ...same.slice(0, 6).map((i) => i.name)]) || typeOf(kw?.title);
+  const type = kindVote(matches) || typeOf(same.find((i) => exact(i) && i.pts >= 28 && typeOf(i.name))?.name) || itemType([...matches.slice(0, 12).map((m) => m.title), ...same.slice(0, 6).map((i) => i.name)]) || typeOf(kw?.title);
   const kind = (i) => { const t = typeOf(i.name); return !type || !t || t === type; };
-  const single = same.filter((i) => one(i) && alone(i)); let ok = single.filter(kind); if (!ok.length) ok = single;
-  const small = items.filter((i) => i.sold && one(i) && !RESERVED.test(i.name) && kind(i) && ((isSame(i) && !alone(i)) || (maybe(i) && alone(i)))); // right item but maybe a set photo, or a sister item
+  const single = same.filter((i) => one(i) && alone(i) && !recolor(i) && !sister(i)), tinted = same.filter((i) => one(i) && alone(i) && recolor(i) && kind(i)); let ok = single.filter(kind); if (!ok.length) ok = single;
+  const small = items.filter((i) => i.sold && one(i) && !RESERVED.test(i.name) && kind(i) && !recolor(i) && ((isSame(i) && (!alone(i) || sister(i))) || (maybe(i) && alone(i)))); // right item but maybe a set photo, or a sister item
   // words only: take listings carrying every word; loosen to 3 of 4 words only when there are almost none
   const near = items.filter((i) => !isSame(i) && !(i.pts >= 8) && one(i) && !RESERVED.test(i.name) && kind(i) && words.length > 1).map((i) => ({ i, t: textMatch(i.name, words) })), full = near.filter((x) => x.t === 1);
   let text = (full.filter((x) => x.i.sold).length >= 3 ? full : near.filter((x) => x.t >= (words.length > 3 ? 0.75 : 1))).map((x) => x.i);
   // one or two similar listings can be ten times off: lean on the wider group (same series or character) instead
   if (text.filter((i) => i.sold).length < 3) { const wide = near.filter((x) => x.t >= 0.5).map((x) => x.i); if (wide.filter((i) => i.sold).length >= 3) text = wide; }
   const keep = (f, n) => { const t = text.filter(f); if (t.filter((i) => i.sold).length >= n) text = t; };
-  if (type) keep((i) => typeOf(i.name) === type, 3);
+  // a badge is never priced by acrylic stands: a similar title must name the kind of goods; for figures sellers often leave it out
+  if (type && type !== "フィギュア") text = text.filter((i) => typeOf(i.name) === type); else if (type) keep((i) => typeOf(i.name) === type, 3);
   keep((i) => !isMixed(i.name), 3);
   // a figure of another product line is another product, however alike the title
   const line = kw?.flat ? null : lineOf(ok[0]?.name) || kw?.line || lineOf(kw?.title), lines = linesOf(near.filter((x) => x.t >= 0.5).map((x) => x.i), [line, ...otherLines(kw, matches)]);
@@ -151,12 +195,12 @@ export function verdict(items, kw, matches) {
   const max = (l) => l.reduce((a, b) => (!a || b.price > a.price ? b : a), null), min = (l) => l.reduce((a, b) => (!a || b.price < a.price ? b : a), null);
   const usual0 = text.filter((i) => i.sold).length > 2 ? median(text.filter((i) => i.sold)) : null;
   if (usual0 && look.filter((i) => i.sold).length === 1) look = look.filter((i) => i.lens < 2 || (i.price < 5 * usual0 && i.price > usual0 / 5)); // one odd sale far down the picture search is another thing
-  const lSold = look.filter((i) => i.sold), lSale = [...look, ...items.filter((i) => !look.includes(i) && isSame(i) && !alone(i) && one(i) && kind(i))].filter((i) => !i.sold && !(lSold.length && i.price < 0.25 * median(lSold))), sale = ok.filter((i) => !i.sold), tSold = text.filter((i) => i.sold), tSale = text.filter((i) => !i.sold);
+  const lSold = look.filter((i) => i.sold), lSale = look.filter((i) => !i.sold && !(lSold.length && i.price < 0.25 * median(lSold))), sale = ok.filter((i) => !i.sold), tSold = text.filter((i) => i.sold), tSale = text.filter((i) => !i.sold);
   // one sale well down the picture search against five or more under the very same name: the group knows the level better
   if (lSold.length === 1 && lSold[0].lens >= 2 && tSold.filter((i) => textMatch(i.name, words) === 1).length > 4) { const [i] = lSold.splice(0); if (!tSold.includes(i)) tSold.push(i); }
   if (vague) lSold.length = lSale.length = tSold.length = tSale.length = 0; // "acrylic stand" fits a million things: only a matching picture may give a price
-  // sold at many times what the same picture is offered for now: a parcel of them ("x80"), not one
-  const sold = ok.filter((i) => i.sold && !(sale.length && i.price > 8 * median(sale)));
+  // sold far above what several people ask for the same thing now: that is what it is worth, the odd sale is only mentioned (a parcel, a signed copy, a pushed-up price: the app cannot tell)
+  const far = (i) => sale.length && i.price > (sale.length > 1 ? 2.5 : 8) * median(sale), odd = ok.filter((i) => i.sold && far(i)), sold = odd.length > Math.max(1, sale.length) ? ok.filter((i) => i.sold && i.price <= 8 * median(sale)) : ok.filter((i) => i.sold && !far(i));
   // same picture sold as different goods at different prices: say so instead of picking one with confidence
   const kinds = {}; for (const i of single.filter((i) => i.sold)) { const t = typeOf(i.name); if (t) kinds[t] = Math.max(kinds[t] || 0, i.price); }
   const kv = Object.values(kinds), mixed = kv.length > 1 && Math.max(...kv) > 1.5 * Math.min(...kv);
@@ -166,13 +210,18 @@ export function verdict(items, kw, matches) {
   const fair = (l) => { const m = sold.length ? median(sold) : lSold.length ? median(lSold) : median(l), f = l.filter((i) => i.price > 0.25 * m); return min(f.length ? f : l); };
   const out = { type: ok.length && !ok.some(kind) ? null : type, sale: (sale.length && !(lSale.length && (sold.length || lSold.length) && min(sale).price > 3 * median(sold.length ? sold : lSold)) && fair(sale)) || (lSale.length && fair(lSale)) || min(tSale), saleSure: false, saleFrom: sale.length ? "photo" : lSale.length ? "look" : "name", saleN: { mercari: by("mercari"), yahoo: by("yahoo"), look: lSale.length, name: tSale.filter((i) => !look.includes(i)).length }, kinds: mixed ? kinds : null, lines: null, sold: null, soldN: 0, price: null, status: "none" };
   out.saleSure = !!out.sale && sale.includes(out.sale); if (!out.saleSure && out.sale && lSale.includes(out.sale)) out.saleFrom = "look";
+  // the very picture in another shop, with a price: worth more than a listing that only shares part of the name
+  const asked = matches.filter((m) => m.same && alone(m) && isYen(m) && shopPage(m) && kind({ name: m.title }) && !isLot(m.title) && !/mercari|paypayfleamarket|auctions\.yahoo/.test(m.link));
   const say = (status, from, l, price = median(l)) => Object.assign(out, { status, from, price, soldN: l.length, low: min(l).price, high: max(l).price });
-  if (sold.length) { say(mixed ? "est" : "real", "photo", sold); out.sold = max(sold); }
+  out.offers = sale.length + lSale.length; out.past = odd.length && odd.some((i) => !sold.includes(i)) ? { price: max(odd).price, url: max(odd).url } : null;
+  if (sold.length) { say(mixed ? "est" : "real", "photo", sold); out.sold = max(sold); if (sold.length > 3) { out.q1 = part(sold, 0.25); out.q3 = part(sold, 0.75); } }
   else if (lSold.length > 1 || (lSold.length && !sale.length) || (sale.length && near2.length && median(near2) < min(sale).price)) {
     say("est", "look", near2.length > lSold.length ? near2 : lSold); out.q1 = out.low; out.q3 = out.high; out.unsure = out.soldN > 1 ? out.high > 2.5 * out.low : usual > 2 * out.price || usual < out.price / 2;
     if (out.unsure && out.soldN === 1) { out.q1 = Math.min(out.price, usual); out.q3 = Math.max(out.price, usual); }
-  } else if (sale.length) say("sale", "photo", sale, min(sale).price); // the very item, on offer now, beats any guess from similar titles
+  } else if (sale.length) say("sale", "photo", sale, out.past && sale.length > 1 ? median(sale) : min(sale).price); // the very item, on offer now, beats any guess from similar titles
+  else if (tinted.some((i) => i.sold)) { say("est", "photo", tinted.filter((i) => i.sold)); out.recolor = true; }
   else if (small.length) say("est", "photo", small);
+  else if (asked.length && !tSold.some((i) => textMatch(i.name, words) === 1)) { say("est", "site", asked); out.shop = true; }
   else if (tSold.length) {
     say("est", "listing", tSold); out.q1 = part(tSold, 0.25); out.q3 = part(tSold, 0.75); 
     // few sales, prices all over the place, or another likely line at another price level: a range is all that can honestly be said
@@ -187,20 +236,44 @@ export function verdict(items, kw, matches) {
   // the picture fits several lines at far different prices: only the owner, who sees its size, can tell
   if (out.lines && kw?.lineSure === false && Math.max(...lines.map((l) => l.price)) > 1.6 * Math.min(...lines.map((l) => l.price))) { const p = [...lines.slice(0, 3).map((l) => l.price), out.price].filter(Boolean); out.choose = true; if (!(lSold.length > 1 && !out.unsure && lSold.every((i) => lineOf(i.name) === line))) Object.assign(out, { unsure: true, q1: Math.min(...p), q3: Math.max(...p) }); }
   const got = new Set(), once = (l) => l.filter((i) => !got.has(i) && got.add(i)), others = lines.filter((l) => l.line !== line).flatMap((l) => near.filter((x) => x.t >= 0.5 && lineOf(x.i.name) === l.line).map((x) => x.i).slice(0, 30));
-  out.list = [...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: true, used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once([...same, ...small]), false), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
+  // parcels holding this item: never part of its price, shown apart. A picture of it first, then those that only carry every word of its name.
+  const lots = vague ? [] : [...same.filter((i) => isLot(i.name) || (!alone(i) && !small.includes(i))), ...items.filter((i) => !same.includes(i) && isLot(i.name) && !isDeal(i.name) && words.length > 1 && textMatch(i.name, words) === 1 && kind(i)).slice(0, 12)];
+  out.list = [...mark(once(lots), false).map((i) => ({ ...i, lot: true, pcs: pieces(i.name) })), ...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: i.sold || lSale.includes(i), used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once(tinted), false, !!out.recolor).map((i) => ({ ...i, recolor: true })), ...mark(once([...same, ...small]), false), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
+  // Lens cannot tell a badge from a stand here and no picture settled it: only a range is honest
+  if (!type && kw?.kinds?.length > 1 && out.status === "est" && out.from === "listing") Object.assign(out, { unsure: true, q1: out.low, q3: out.high, toss: kw.kinds });
+  out.next = out.status === "real" || out.status === "sale" || out.from === "look" ? [] : nextPlaces(matches, type);
   out.unknown = vague && out.status === "none";
   // why this price turned up, for every price that does not come from the item's own picture
   const used = out.status === "real" ? sold : out.list.filter((i) => i.used), few = !used.length || used.filter((i) => textMatch(i.name, words) === 1).length < used.length / 2;
-  out.why = { real: "same", sale: "same", none: "" }[out.status] ?? (out.from === "photo" ? (mixed ? "kinds" : small.some((i) => !isSame(i)) ? "sister" : "group") : out.from === "look" ? "look" : out.from === "site" ? "site" : few ? "part" : "name");
+  out.why = { real: "same", sale: "same", none: "" }[out.status] ?? (out.from === "photo" ? (mixed ? "kinds" : out.recolor ? "recolor" : small.some((i) => !isSame(i) || sister(i)) ? "sister" : "group") : out.from === "look" ? "look" : out.from === "site" ? (out.shop ? "shop" : "site") : out.toss ? "toss" : few ? "part" : "name");
+  out.last = Math.max(0, ...used.map((i) => i.at || 0));
+  const parcels = same.filter((i) => i.sold && (!alone(i) || isLot(i.name)) && out.price && i.price > 4 * out.price);
+  out.parcel = out.soldN < 3 && parcels.length ? median(parcels) : null; // few sales, and sets that show it cost far more: it may be the piece that pulls the price up
   out.about = vague ? [] : about([...ok, ...look, ...used, ...matches.slice(0, 12).map((m) => ({ name: m.title })).filter((m) => textMatch(m.name, words) >= 0.5)].map((i) => i.name), out.why === "look" || out.why === "same" ? used.slice(0, used.length < 3 ? 2 : 0).map((i) => i.name) : []);
   // name to show: a listing title proven by its picture, else the best picture-search title
   out.title = ok[0]?.name || look.filter((i) => i.lens < 3).sort((a, b) => a.lens - b.lens)[0]?.name || kw?.title || same[0]?.name || "";
   return out;
 }
-/** The question the app exists for: "high" = worth a closer look before pricing, "check" = the app cannot rule out that it is, "low" = ordinary. */
-export function bucket(r, hot) {
-  if (!r || r.status === "none") return "check";
-  const v = r.unsure ? r.q1 : r.price; if (v >= hot) return "high";
-  const proven = r.status === "real" || r.status === "sale";
-  return (r.unsure && r.q3 >= hot) || (r.choose && r.lines.some((l) => l.price >= hot)) || (!proven && r.from !== "line" && (r.rare?.price >= hot * 1.5 || r.q3 >= hot || (r.saleFrom === "look" && r.sale.price >= hot))) || (r.kinds && Math.max(...Object.values(r.kinds)) >= hot) ? "check" : "low";
+/** The owner's own rule (25 Dec 2026). "high" = every past sale of this very item was dear and what is on sale now is dear too, or gone.
+ *  "low" = most copies go for little, however many there are. Everything else is "check", with the reason:
+ *  once = one sale only, offer = nobody bought at that price yet, cheaper = on sale now for much less, mixed = both dear and cheap sales,
+ *  lack = a main site did not answer, parcel = sets with it cost far more, name = never seen in a matching picture, none = no price.
+ *  lean = which way the unsettled ones point. Measured on 420 sold items: "high" (every price seen is dear) was dear 6 to 7 times in 8,
+ *  "low" was dear about once in 9, so it is a hint and never a reason to skip.
+ *  hot = the line in yen. maybe = something about it does reach that line, so it is worth a look first. */
+export function judge(r, hot) {
+  const j = weigh(r, hot); return j.k === "low" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
 }
+function weigh(r, hot) {
+  if (!r || r.status === "none") return { k: "check", by: "none", maybe: false, lean: "" };
+  const lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, same = r.saleFrom !== "name" ? r.sale : null, sold = r.status !== "sale";
+  const maybe = Math.max(r.price, hi, same?.price || 0, r.parcel || 0, r.kinds ? Math.max(...Object.values(r.kinds)) : 0, r.choose ? Math.max(...r.lines.map((l) => l.price)) : 0, (r.rare?.price || 0) / 1.5) >= hot, lean = lo >= hot ? "high" : maybe ? "mid" : "low", is = (k, by = "") => ({ k, by, maybe, lean });
+  if (r.kinds) return maybe ? is("check", "kinds") : is("low");
+  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return is("check", "name");
+  if (r.choose) return maybe ? is("check", "lines") : is("low");
+  if (r.parcel) return is("check", "parcel");
+  if (!sold) return r.price >= hot ? is("check", "offer") : r.past && r.offers < 2 ? is("check", "mixed") : is("low");
+  if (r.price >= hot) return r.soldN < 2 ? is("check", "once") : same && same.price < 0.7 * hot ? is("check", "cheaper") : lo < hot ? is("check", "mixed") : is("high");
+  return hi >= hot ? is("check", "mixed") : r.soldN < 2 && !(same && same.price < hot) && r.from !== "line" ? is("check", "once") : is("low");
+}
+export const bucket = (r, hot) => judge(r, hot).k;
