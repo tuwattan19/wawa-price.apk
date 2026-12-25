@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: "${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '[34]' || '[34, 35, 36]') }}", n: "${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '["600-3", "600-10", "1200-10"]' || '[1]') }}" }
+      matrix: { api: "${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '[34]' || '[34, 35, 36]') }}", n: "${{ fromJSON(contains(github.event.head_commit.message, '[load]') && '[\"600-3\", \"600-10\", \"1200-10\"]' || '[1]') }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
