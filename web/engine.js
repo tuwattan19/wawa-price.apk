@@ -316,7 +316,7 @@ function weigh(r, hot) {
 /** What the two main sites gave, for the note that says why an item looks dear or cheap: per site the listings of this very item, else those sharing its name. */
 export function seen(r, hot) {
   const all = (r.list || []).filter((i) => !i.lot && !i.other), mine = all.filter((i) => (i.sure || i.look) && !i.recolor), exact = mine.length > 0, l = exact ? mine : all.filter((i) => i.used || !i.sold);
-  return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"]].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => e.site.startsWith(name)) }; }) };
+  return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"]].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => (e.site || "").startsWith(name)) }; }) };
 }
 /** No matching picture: the likeliest listings of each price level, three dear and three cheap at most, for the owner's eyes to match against the item. */
 export function rivals(r, hot) {
