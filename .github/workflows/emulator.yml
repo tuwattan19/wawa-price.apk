@@ -5,7 +5,7 @@ on:
 permissions: { contents: read }
 jobs:
   test:
-    if: ${{ !contains(github.event.head_commit.message, '[release]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[release]') && !contains(github.event.head_commit.message, '[shops]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -58,3 +58,15 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with: { api-level: 34, target: google_apis, arch: x86_64, profile: pixel_6, cores: 4, ram-size: 4096M, disable-animations: true, script: node test/release.mjs }
+  shops:
+    if: contains(github.event.head_commit.message, '[shops]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node test/shops.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shops, path: shots }

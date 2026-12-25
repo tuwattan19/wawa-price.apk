@@ -60,6 +60,8 @@ async function searchAll() {
   rows = list.map((b, i) => ({ i, b, state: "รอคิว…", done: false, r: null, thumb: "" })); go("table");
   await Promise.all(rows.map(async (row) => { row.thumb = await dataUrl(await crop(row.b, 240, 0.8)); }));
   draw(); if (rows.some((r) => !r.done)) await lanes(rows, 5, (row) => one(row, me));
+  // a slow line drops a page now and then: ask once more for what is missing (what did arrive is remembered, and Lens is not asked again)
+  const miss = rows.filter((r) => r.keep && r.r?.errs?.length); if (miss.length && me === scanId) { await new Promise((r) => setTimeout(r, 1500)); miss.forEach((r) => { r.done = false; r.again = true; r.state = "ขอข้อมูลที่ยังขาด…"; }); draw(); await lanes(miss, 3, (row) => one(row, me)); }
   if (me !== scanId) return; save(); refreshQuota();
 }
 async function lanes(list, n, fn) { let at = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (at < list.length) await fn(list[at++]); })); }
@@ -67,7 +69,7 @@ async function one(row, me, query = "") {
   const live = () => me === scanId; if (!live()) return;
   try {
     const [blob, small] = await Promise.all([crop(row.b, 1000), crop(row.b, 400, 0.85)]);
-    const r = await lookup({ blob, small, key: S.key, cmp, query, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live()) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
+    const r = await lookup({ blob, small, key: S.key, cmp, query, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live() && !row.again) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
     if (!live()) return; if (query) r.lens = row.keep || []; row.r = r; if (r.via) row.keep = r.lens;
   } catch (e) { if (!live()) return; row.r = { status: "none", title: "", list: [], lens: [], errs: [{ message: `ค้นไม่สำเร็จ (APP ${String(e.message).slice(0, 60)})` }] }; }
   row.done = true; draw();
@@ -109,7 +111,7 @@ const VIEW = {
     const left = rows.filter((r) => !r.done).length, k = img ? fit(innerWidth - 20, innerHeight * 0.26) : 0, errs = [...new Set(rows.flatMap((r) => (r.r?.errs || []).map((e) => e.message)))];
     const head = (by, t) => `<th class="${sort.by === by ? "on" : ""}" aria-sort="${sort.by === by ? (sort.dir < 0 ? "descending" : "ascending") : "none"}"><button data-sort="${by}">${t} ${sort.by === by ? (sort.dir < 0 ? "▼" : "▲") : "↕"}</button></th>`;
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ถ่ายใหม่</button><b>${left ? `ค้นอยู่ เหลือ ${left} ชิ้น` : `เสร็จแล้ว ${rows.length} ชิ้น`}</b></div>
-    ${errs.map((e) => `<div class="note">${esc(e)}</div>`).join("")}${errs.length && !left && img ? `<div style="padding:0 10px 8px"><button class="icon" data-a="retry" style="width:100%">ลองใหม่เฉพาะชิ้นที่ยังไม่ครบ</button></div>` : ""}
+    ${errs.length && left ? `<div class="note ok">เน็ตหรือเว็บตอบช้า เดี๋ยวแอปลองใหม่ให้เองตอนท้าย</div>` : errs.map((e) => `<div class="note">${esc(e)}</div>`).join("")}${errs.length && !left && img ? `<div style="padding:0 10px 8px"><button class="icon" data-a="retry" style="width:100%">ลองใหม่เฉพาะชิ้นที่ยังไม่ครบ</button></div>` : ""}
     ${img ? `<div class="mini"><div class="photo" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" width="${img.width * k}" height="${img.height * k}">${boxHtml(rows.map((r) => r.b), k)}</div></div>` : ""}
     <table><thead><tr><th>ของ</th>${head("price", "ขายได้<small>ราคากลาง</small>")}${head("sale", "ยังขายอยู่<small>ถูกสุด</small>")}${head("count", "มีขาย<small>กี่ชิ้น</small>")}</tr></thead><tbody>${bodyHtml()}</tbody></table><div class="quota" style="padding:14px">แตะแถวเพื่อดูรายละเอียด<br>${quotaText()}</div></div>`;
   },
@@ -169,7 +171,8 @@ function priceHtml(r, full = false) {
     : `<div class="yen ${cls}">${r.status === "est" ? "≈" : ""}${yen(r.price)}</div><div class="thb">${thb(r.price)}</div><div class="tag ${cls}">${name}</div>`;
   const what = r.why === "line" ? LINE(r.picked) : WHY[r.why]?.[0] || "";
   const sub = r.kinds ? src("มีหลายแบบ แตะดู", "#sold") : r.status === "sale" ? src("รูปตรงกับชิ้นนี้", "#sale") : r.from === "site" ? src("ราคาจากร้านอื่น", "#lens") : src(r.status === "real" ? `ขายแล้ว ${r.soldN} ชิ้น` : `${what} ${r.soldN} ชิ้น`, "#sold");
-  return `${top}${r.choose ? src("เลือกรุ่น", "#lines") : ""}<div class="sub">${sub}</div>${r.rare ? `<div class="sub">${ext(r.rare.url, `เคยมีตัวแพงถึง ${yen(r.rare.price)}`, "rare")}</div>` : !r.unsure && r.q3 >= S.hot && r.price < S.hot ? `<div class="sub">บางชิ้นถึง ${yen(r.q3)}</div>` : ""}`;
+  const lack = [...new Set((r.errs || []).map((e) => e.site).filter(Boolean))];
+  return `${top}${lack.length ? `<div class="sub lack">ยังขาดข้อมูล ${esc(lack.join(", "))}</div>` : ""}${r.choose ? src("เลือกรุ่น", "#lines") : ""}<div class="sub">${sub}</div>${r.rare ? `<div class="sub">${ext(r.rare.url, `เคยมีตัวแพงถึง ${yen(r.rare.price)}`, "rare")}</div>` : !r.unsure && r.q3 >= S.hot && r.price < S.hot ? `<div class="sub">บางชิ้นถึง ${yen(r.q3)}</div>` : ""}`;
 }
 /** Only listings of the very item get a bold price; the cheapest one that merely shares the name is said to be just that. */
 const saleHtml = (r) => !r.sale ? `<div class="none">ไม่พบ</div>` : r.saleFrom === "name" ? `<div class="none">ไม่พบ</div><button class="src" data-src="#sale">ชื่อคล้าย ≈${yen(r.sale.price)}</button>`
@@ -179,7 +182,7 @@ const countHtml = (r) => { const n = onSale(r), k = r.saleN || {}; return `${n ?
 const GROUP = [["high", () => `น่าจะแพง <small>${yen(S.hot)} ขึ้นไป (${thb(S.hot)})</small>`], ["check", () => "ดูเองก่อน <small>ยังบอกไม่ได้ว่าถูกหรือแพง</small>"], ["low", () => `ราคาทั่วไป <small>ต่ำกว่า ${yen(S.hot)}</small>`], ["wait", () => "กำลังค้น"]];
 function bodyHtml() {
   const l = sorted(); if (sort.by !== "price" || sort.dir > 0) return l.map(rowHtml).join("");
-  return GROUP.map(([k, t]) => { const g = l.filter((x) => (x.done ? bucket(x.r, S.hot) : "wait") === k); return g.length ? `<tr class="group ${k}"><td colspan="4">${t()} <b>${g.length}</b></td></tr>${g.map(rowHtml).join("")}` : ""; }).join("");
+  return GROUP.map(([k, t]) => { const g = l.filter((x) => (x.done ? bucket(x.r, S.hot) : "wait") === k); return g.length ? `<tr class="group g-${k}"><td colspan="4">${t()} <b>${g.length}</b></td></tr>${g.map(rowHtml).join("")}` : ""; }).join("");
 }
 function rowHtml(row) {
   const r = row.r, c = color(row.i), busy = row.done ? "" : `<div class="wait">${esc(r ? "เทียบรูป…" : row.state)}</div>`;

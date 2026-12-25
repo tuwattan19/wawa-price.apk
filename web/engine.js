@@ -25,7 +25,7 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
  * from = what the price rests on: "photo" (picture compared here), "look" (listings Lens calls the same thing), "listing" (similar titles), "site" (other shops).
  */
 export async function lookup(job) {
-  const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "" }); };
+  const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "", site: e.site || "" }); };
   const ref = "r" + Math.random(), step = job.onStep || (() => {});
   let matches = [], kw = null, via = "lens"; const pool = new Map();
   const add = (list, w) => list.forEach((i, n) => { const k = i.src + i.id, s = w - n * 0.01, o = pool.get(k); if (!o) pool.set(k, { ...i, w: s, pts: -1 }); else { o.w = Math.max(o.w, s) + 0.2; o.lens ??= i.lens; } });
@@ -45,9 +45,9 @@ export async function lookup(job) {
     const jobs = [pics], find = (p, w) => jobs.push(run(p, w));
     if (kw) {
       const [q1, ...rest] = queries(kw);
-      find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale"), 3.2);
+      find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale", 30), 3.2);
       if (itemType(matches.slice(0, 12).map((m) => m.title)) === "フィギュア" || kw.line) otherLines(kw, matches).forEach((l) => find(mercari.search(`${l} ${kw.words.filter((w) => !typeOf(w) && !lineOf(w)).slice(0, 2).join(" ")}`, "sold", 30), 0.5));
-      rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold"), 2.6 - i * 0.5); });
+      rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold", 25), 2.6 - i * 0.5); });
     }
     await Promise.all(jobs);
     // shop pages on Mercari cannot be read one by one, but the search brings the same listing
