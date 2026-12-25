@@ -6,9 +6,10 @@ export class SiteError extends Error {
   constructor(site, code, detail = "") { super(code === "QUOTA" ? `โควตาค้นรูปของ ${site} เดือนนี้หมดแล้ว (QUOTA)` : code === "KEY" ? `SerpApi key ใช้ไม่ได้ ไปที่ตั้งค่าแล้ววาง key ใหม่ (KEY)` : `${site} ใช้ไม่ได้ชั่วคราว (${code})`); this.site = site; this.code = code; this.detail = String(detail).slice(0, 160); }
 }
 const slow = {}; // site -> {n: timeouts in a row, until}: after four (a slow line loses one or two), stop waiting for that site for half a minute
+let pages = 0; // price pages on their way
 async function http(site, url, opt = {}, ms = 20000) {
   if (slow[site]?.until > Date.now()) throw new SiteError(site, "TIMEOUT");
-  let timer; const ctl = new AbortController();
+  pages++; let timer; const ctl = new AbortController();
   // the timeout also covers the body, and works even where the Android bridge ignores AbortController
   const late = new Promise((_, no) => { timer = setTimeout(() => { ctl.abort(); no(new SiteError(site, "TIMEOUT")); }, ms); });
   try {
@@ -18,11 +19,12 @@ async function http(site, url, opt = {}, ms = 20000) {
       delete slow[site]; return text;
     })()]);
   } catch (e) { if (e.code === "TIMEOUT") { const n = (slow[site]?.n || 0) + 1; slow[site] = { n, until: n > 3 ? Date.now() + 30000 : 0 }; } throw e instanceof SiteError ? e : new SiteError(site, "NET", e.message); }
-  finally { clearTimeout(timer); }
+  finally { pages--; clearTimeout(timer); }
 }
 const json = (site, t) => { try { return JSON.parse(t); } catch { throw new SiteError(site, "PARSE", t); } };
 /** At most n calls of one site at a time: polite, and keeps a phone connection usable. */
-function gate(n) { let free = n; const q = []; return async (fn) => { if (!free) await new Promise((r) => q.push(r)); else free--; try { return await fn(); } finally { const next = q.shift(); if (next) next(); else free++; } }; }
+function gate(n) { const max = typeof n === "function" ? n : () => n, q = []; let busy = 0; const next = () => { while (q.length && busy < max()) { busy++; q.shift()(); } };
+  return async (fn) => { await new Promise((r) => { q.push(r); next(); }); try { return await fn(); } finally { busy--; next(); } }; }
 /** One quiet retry for a network hiccup; not for a refusal. */
 async function twice(fn) { try { return await fn(); } catch (e) { if (!/NET|HTTP 5|HTTP 429/.test(e.code || "")) throw e; await new Promise((r) => setTimeout(r, 1200)); return fn(); } }
 
@@ -95,7 +97,7 @@ export const yahoo = {
   },
   search: (q, st, n = 50) => once(`y ${st} ${n} ${q}`, async () => {
     const url = st === "sold" ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}&b=1&n=${n}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}&b=1&n=${n}`;
-    const t = await yGate(() => twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 25000)));
+    const t = await yGate(() => twice(() => http(Y, url, { headers: { "accept-language": "ja" } }, 40000)));
     const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); if (!m) throw new SiteError(Y, "PARSE", t.slice(0, 160));
     const j = json(Y, m[1]), s = (j.props?.initialState || j.props?.pageProps?.initialState)?.search; if (!s) throw new SiteError(Y, "PARSE", "no search");
     return (s.items?.listing?.items || []).filter((i) => !i.isNoPrice).map((i) => ({
@@ -145,7 +147,8 @@ export const shopPrice = (url) => once("p " + url, async () => {
 /** True only when the page says it no longer exists. A shop that blocks programs (Suruga-ya) still opens in the browser. */
 export const gone = (url, ms = 6000) => Promise.race([fetch(url).then((r) => r.status === 404 || r.status === 410, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
 
-const pGate = gate(12); // hundreds of photos must not push the price pages off a slow phone line
+// Android fetches only a handful of addresses side by side: hundreds of photos in that queue made Yahoo's pages wait past their time limit
+const pGate = gate(() => (pages ? 3 : 12));
 /** A listing photo as a Blob, or null. */
 export const photo = (url, ms = 9000) => once(url, () => pGate(async () => {
   try { return await Promise.race([fetch(url).then((r) => (r.ok ? r.blob() : null)), new Promise((r) => setTimeout(() => r(null), ms))]); } catch { return null; }

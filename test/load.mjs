@@ -1,5 +1,5 @@
 // Several things at once (LOAD=kbit/s-things) on a slow phone line (commit message with [load]): no site may drop out. A local server stands in for SerpApi.
-import http from "http"; import fs from "fs"; import { execSync } from "child_process"; import { _android } from "playwright";
+import http from "http"; import fs from "fs"; import { execSync } from "child_process"; import { _android } from "playwright"; import { slowLine } from "./slowline.mjs";
 const sh = (c) => execSync("adb " + c, { encoding: "utf8" }), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), [KBPS, COUNT] = (process.env.LOAD || "2500-10").split("-"); let titles = [], up = 0;
 http.createServer((q, a) => { q.on("data", () => {}); q.on("end", () => {
   const J = (o) => { a.writeHead(200, { "content-type": "application/json" }); a.end(JSON.stringify(o)); };
@@ -19,10 +19,10 @@ titles = await p.evaluate(async (count) => {
 }, Number(COUNT)); console.log("items", titles.length);
 await p.evaluate(() => { const o = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function () { if (this.type !== "file") return o.call(this); const d = new DataTransfer(); d.items.add(window.__f); this.files = d.files; this.dispatchEvent(new Event("change")); }; document.querySelector('[data-a="pick"]').click(); });
 for (let i = 0; i < 400 && !(await p.evaluate(() => !!document.querySelector("#edit") && !document.querySelector(".hint .wait"))); i++) await sleep(300);
-console.log("boxes", await p.locator("#edit .box").count()); sh("shell svc wifi disable"); sh("shell svc data enable"); await sleep(6000); console.log(sh(`emu network speed ${KBPS}:${KBPS}`), sh("emu network delay 60:150"));
+console.log("boxes", await p.locator("#edit .box").count()); const line = slowLine(3128, Number(KBPS)); sh("shell settings put global http_proxy 10.0.2.2:3128"); await sleep(4000);
 const t = Date.now(); await p.evaluate(() => document.querySelector('[data-a="search"]').click()); let last = "", first = 0;
 for (;;) { const s = await p.evaluate(() => [document.querySelector(".bar b").textContent, [...document.querySelectorAll(".note")].map((n) => n.textContent).join(" / "), document.querySelectorAll("tr.item .yen").length, document.querySelector("table").querySelector("tr.item")?.offsetWidth, innerWidth]); if (s[2] && !first) first = Date.now() - t;
   const k = s[0] + " | " + s[1]; if (k !== last) { console.log(((Date.now() - t) / 1000).toFixed(1) + "s", k, "prices", s[2], "row", s[3], "/", s[4]); last = k; if (/เหลือ [4-7]/.test(k) && !fs.existsSync("shots/mid.png")) fs.writeFileSync("shots/mid.png", await dev.screenshot()); }
   if (/เสร็จแล้ว/.test(s[0]) || Date.now() - t > 700000) break; await sleep(400); }
 fs.writeFileSync("shots/end.png", await dev.screenshot()); const rows = await p.locator("tr.item").allInnerTexts(); console.log(rows.map((r) => r.replace(/\s+/g, " ")).join("\n"));
-const note = last.split(" | ")[1], bad = note || errors.length || !/เสร็จแล้ว/.test(last); console.log("first price", first, "all", Date.now() - t, errors.join()); console.log(bad ? "FAILED " + note : "ALL PASS"); process.exit(bad ? 1 : 0);
+const note = last.split(" | ")[1], bad = note || errors.length || !/เสร็จแล้ว/.test(last); console.log("line", KBPS, "kbit/s, received KB", line.kb, "first price", first, "all", Date.now() - t, errors.join()); console.log(bad ? "FAILED " + note : "ALL PASS"); process.exit(bad ? 1 : 0);
