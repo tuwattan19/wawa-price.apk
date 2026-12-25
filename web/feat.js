@@ -75,28 +75,17 @@ export function compare(a, b) {
   }
   if (m.length < 5) return none;
   // every pair of matches proposes one similarity transform; keep the one most distinct points agree with
-  let best = 0, bz = 0, bs = [], bt = null; const N = m.length, tries = Math.min(1500, N * (N - 1) / 2); let r = 7;
+  let best = 0, bz = 0, bs = []; const N = m.length, tries = Math.min(1500, N * (N - 1) / 2); let r = 7;
   const rnd = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   for (let t = 0; t < tries; t++) {
     const p = m[Math.floor(rnd() * N) % N], q = m[Math.floor(rnd() * N) % N], dx = q[0] - p[0], dy = q[1] - p[1], ex = q[2] - p[2], ey = q[3] - p[3], L = dx * dx + dy * dy; if (L < 100) continue;
     const A = (ex * dx + ey * dy) / L, B = (ey * dx - ex * dy) / L, z = Math.sqrt(A * A + B * B); if (z < 0.15 || z > 4) continue;
     const tx = p[2] - A * p[0] + B * p[1], ty = p[3] - B * p[0] - A * p[1]; const seen = new Set(), pts = [];
     for (const e of m) if ((A * e[0] - B * e[1] + tx - e[2]) ** 2 + (B * e[0] + A * e[1] + ty - e[3]) ** 2 < 25) { const k = (Math.round(e[0]) << 12) | Math.round(e[1]); if (!seen.has(k)) { seen.add(k); pts.push(e); } }
-    if (pts.length > best) { best = pts.length; bz = z; bs = pts; bt = [A, B, tx, ty]; }
+    if (pts.length > best) { best = pts.length; bz = z; bs = pts; }
   }
   // 4 x 4 grid over the crop: cells with agreeing points / cells that have any points
   const cell = (x, y) => Math.min(3, Math.floor((x / a.w) * 4)) * 4 + Math.min(3, Math.floor((y / a.h) * 4)), any = new Map(); for (let i = 0; i < a.n; i++) { const c = cell(a.xy[2 * i], a.xy[2 * i + 1]); any.set(c, (any.get(c) || 0) + 1); }
   const hit = new Set(bs.map((e) => cell(e[0], e[1]))), full = [...any].filter(([, k]) => k >= 3).length || 1;
-  return { n: best, cover: Math.min(1, hit.size / full), area: Math.min(1, (bz * bz * a.w * a.h) / (b.w * b.h)), tint: a.rgb && b.rgb && best >= 8 ? tint(a, b, bt) : null };
-}
-/** Are the colours of the two pictures different where they show the same drawing? A lamp or a phone camera multiplies red, green and blue by
- *  one factor each over the whole picture, so the best three factors are taken out first; what stays is a difference in the print itself.
- *  -> {left: median distance that stays (a/b plane of Lab), gain: how uneven the factors are, 1 = no colour cast}. */
-function tint(a, b, [A, B, tx, ty]) {
-  const lin = (v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; }, f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
-  const at = (p, x, y, r) => { const s = [0, 0, 0]; let n = 0; for (let v = Math.round(y - r); v <= y + r; v++) for (let u = Math.round(x - r); u <= x + r; u++) { if (u < 0 || v < 0 || u >= p.w || v >= p.h) return null; const k = (v * p.w + u) * 4; for (let c = 0; c < 3; c++) s[c] += p.rgb[k + c]; n++; } return s.map((v) => lin(v / n)); };
-  const ab = ([R, G, U]) => { const X = f((0.4124 * R + 0.3576 * G + 0.1805 * U) / 0.9505), Y = f(0.2126 * R + 0.7152 * G + 0.0722 * U), Z = f((0.0193 * R + 0.1192 * G + 0.9505 * U) / 1.089); return [500 * (X - Y), 200 * (Y - Z)]; };
-  const z = Math.hypot(A, B), P = []; for (let i = 2; i < 14; i++) for (let j = 2; j < 14; j++) { const x = (a.w * (i + 0.5)) / 16, y = (a.h * (j + 0.5)) / 16, p = at(a, x, y, 3), q = at(b, A * x - B * y + tx, B * x + A * y + ty, Math.max(1, 3 * z)); if (p && q) P.push([p, q]); }
-  if (P.length < 40) return null; const g = [0, 1, 2].map((c) => { const r = P.map(([p, q]) => (p[c] + 0.01) / (q[c] + 0.01)).sort((x, y) => x - y); return r[r.length >> 1]; });
-  const D = P.map(([p, q]) => { const u = ab(p), v = ab(q.map((e, c) => e * g[c])); return Math.hypot(u[0] - v[0], u[1] - v[1]); }).sort((x, y) => x - y); return { left: D[D.length >> 1], gain: Math.max(...g) / Math.min(...g) };
+  return { n: best, cover: Math.min(1, hit.size / full), area: Math.min(1, (bz * bz * a.w * a.h) / (b.w * b.h)) };
 }
