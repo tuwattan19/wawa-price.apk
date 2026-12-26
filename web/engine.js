@@ -40,7 +40,12 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
  */
 export async function lookup(job) {
   const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "", site: e.site || "" }); };
-  const ref = "r" + Math.random(), step = job.onStep || (() => {});
+  const ref = "r" + Math.random(), step = job.onStep || (() => {}), tried = new Map();
+  /** One listing picture held against the item; asked twice, it answers from the first time. */
+  const check = (i) => { if (!tried.has(i)) tried.set(i, (async () => {
+    const m = matches[i.lens]; if (m?.same) return void Object.assign(i, { pts: m.pts, cover: m.cover, area: m.area, hue: m.hue }); // Lens showed this listing with a picture that is the item; its own first picture may be the box
+    const b = await photo(i.thumb); if (b) try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { i.pts = -1; }
+  })()); return tried.get(i); };
   let matches = [], kw = null, via = "lens", again = false; const pool = new Map();
   const add = (list, w) => list.forEach((i, n) => { const k = i.src + i.id, s = w - n * 0.01, o = pool.get(k); if (!o) pool.set(k, { pts: -1, ...i, w: s }); else { o.w = Math.max(o.w, s) + 0.2; o.lens ??= i.lens; } });
   let bar = null, shot = job.small;
@@ -59,15 +64,16 @@ export async function lookup(job) {
       step("กำลังดูว่าคืออะไร…");
       if (job.matches) matches = job.matches; else try { matches = await lens.search(job.blob, job.key); } catch (e) { fail(e); via = ""; }
       // Lens cuts titles short and rarely knows the price: read the listings it points at
-      const seen = new Set(), read = matches.map((m, n) => { const [, a, b] = m.link.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)|paypayfleamarket\.yahoo\.co\.jp\/item\/(\w+)/) || [], id = a || b; return !id || seen.has(id) || !seen.add(id) || seen.size > 14 ? null : { n, get: a ? mercari.get(a) : yahoo.get(b) }; }).filter(Boolean);
+      const seen = new Set(), read = matches.map((m, n) => { const [, a, b, c] = m.link.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)|paypayfleamarket\.yahoo\.co\.jp\/item\/(\w+)|auctions\.yahoo\.co\.jp\/(?:jp\/)?auction\/(\w+)/) || [], id = a || b || c; return !id || seen.has(id) || !seen.add(id) || seen.size > 14 ? null : { n, get: a ? mercari.get(a) : b ? yahoo.get(b) : yahoo.page(c) }; }).filter(Boolean);
       matches = [...matches];
       // the small pictures Lens sends along: those that are this very item say best what it is called and what kind of goods it is
       const look = async (n) => { const b = matches[n].pts === undefined && matches[n].thumb && (await photo(matches[n].thumb, 6000)); if (b) try { const c = await job.cmp.same(ref, b); if (c) return { n, c }; } catch { /* no picture check for this one */ } };
       const seenPics = Promise.all(matches.slice(0, 24).map((_, n) => look(n)));
-      await Promise.all(read.map(async ({ n, get }) => { const i = await get; if (i) { matches[n] = { ...matches[n], title: i.name, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold }; add([{ ...i, lens: n }], 6); } }));
-      for (const x of await seenPics) if (x) matches[x.n] = { ...matches[x.n], pts: x.c.n, cover: x.c.cover, area: x.c.area, same: isSame({ pts: x.c.n, cover: x.c.cover }) };
+      await Promise.all(read.map(async ({ n, get }) => { const i = await get; if (i?.ended) matches[n] = { ...matches[n], title: i.name, price: 0, ask: { no: "ended" } }; else if (i) { matches[n] = { ...matches[n], title: i.name, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold, at: i.at }; add([{ ...i, lens: n }], 6); } }));
+      for (const x of await seenPics) if (x) matches[x.n] = { ...matches[x.n], pts: x.c.n, cover: x.c.cover, area: x.c.area, hue: otherHue(x.c), same: isSame({ pts: x.c.n, cover: x.c.cover }) };
       kw = keyword(matches);
     }
+    if (job.onPart && !bar) job.onPart({ status: "none", title: "", query: kw?.query || "", list: [], lens: matches, errs, via, shops: [] }); // the closest pictures are the first thing worth seeing
     step("กำลังหาราคา…");
     const fresh = [], jobs = [pics]; let narrow = null; const find = (p, w) => jobs.push(run(p, w));
     if (kw) {
@@ -86,39 +92,42 @@ export async function lookup(job) {
       [...new Set([who && `${who} ${fresh[0]}`, ...named.map((k) => k.query)])].filter((q) => q && ![q1, ...rest].includes(q)).slice(0, 2).forEach((q) => { find(mercari.search(q, "sold", 60), 3.3); find(mercari.search(q, "sale", 40), 3.1); });
       rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold", 25), 2.6 - i * 0.5); });
     }
-    await Promise.all(jobs);
+    // Yahoo's pages take seconds: meanwhile the likeliest listings that have come in are compared already
+    let going = true, n = 0; const early = async () => { while (going && n < 45) { const i = [...pool.values()].filter((i) => i.thumb && !i.jan && i.w > 3 && !tried.has(i)).sort((a, b) => b.w - a.w)[0]; if (i) { n++; await check(i); } else await new Promise((r) => setTimeout(r, 60)); } }, ahead = [early(), early(), early()];
+    await Promise.all(jobs); going = false; await Promise.all(ahead);
     // the shops do list this character under that series name: price those, not every other thing of the character. A keyword with a model, prize or series in Latin letters or digits ("A賞", "FunnyFace") is precise already and stays
     if (narrow) { const l = [...pool.values()].filter((i) => !isLot(i.name) && textMatch(i.name, [narrow.who, narrow.name]) === 1 && (!narrow.kind || typeOf(i.name) === narrow.kind)), type = kw.words.find(typeOf), top = kw.words.find((w) => w !== narrow.who && !typeOf(w));
       if (l.length > 2 && l.some((i) => i.sold)) kw = { ...kw, words: [narrow.who, narrow.name, type].filter(Boolean), query: [top, narrow.name, narrow.who, type].filter(Boolean).join(" ") }; }
     // many sellers put one piece on two sites: counted once, or a lone copy would look like two
     { const others = [...pool.values()].filter((i) => i.src !== "rakuma"); for (const [k, i] of pool) if (i.src === "rakuma" && others.some((o) => o.sold === i.sold && norm(o.name) === norm(i.name) && Math.abs(o.price - i.price) <= 0.15 * i.price)) pool.delete(k); }
     // shop pages on Mercari cannot be read one by one, but the search brings the same listing
-    matches.slice(0, 20).forEach((m, n) => { const o = pool.get("mercari" + (m.link.match(/mercari\.com\/shops\/product\/(\w+)/)?.[1] || "-")); if (o) o.lens ??= n; });
+    matches.slice(0, 20).forEach((m, n) => { const o = pool.get("mercari" + (m.link.match(/mercari\.com\/(?:en\/)?shops\/product\/(\w+)/)?.[1] || "-")); if (o) o.lens ??= n; });
+    // whatever the searches brought along about a page Lens named (price, sold or not, day) belongs in the list of Lens pages too
+    { const by = new Map([...pool.values()].map((i) => [i.url, i])); matches.forEach((m, n) => { const o = by.get(m.link) || (/mercari\.com\/(?:en\/)?shops/.test(m.link) && [...pool.values()].find((i) => i.lens === n)); if (o && m.sold === undefined) matches[n] = { ...m, title: o.name, price: o.price, cur: "¥", priceText: `¥${o.price}`, sold: o.sold, at: o.at }; }); }
     step("กำลังเทียบรูป…");
     const words = kw?.words || [];
     const ranked = [...pool.values()].filter((i) => i.thumb && !i.jan).map((i) => ({ i, r: i.w + 3 * rare(i.name, words) + (fresh.some((w) => norm(i.name).includes(norm(w))) ? 0.8 : 0) - (isLot(i.name) ? 0.8 : 0) })).sort((a, b) => b.r - a.r);
     const all = [...ranked.filter((x) => x.i.sold).slice(0, job.deep ? 64 : 42), ...ranked.filter((x) => !x.i.sold).slice(0, job.deep ? 44 : 30)].sort((a, b) => b.r - a.r);
     const done = () => ({ ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: bar ? [] : matches, errs, via });
     if (job.onPart) job.onPart(done());
+    // only one or two sales behind the price: look again, this time with the clean photo and the full name of the listing that matched. Costs no Lens search.
+    // (Mercari's picture search refuses webp, so its jpeg copy is fetched)
+    let second = null; const had = new Set(pool.keys()), more = () => {
+      const v = verdict([...pool.values()], kw, matches); if (second || job.query || bar || !(v.status === "real" || v.status === "sale" || v.from === "look") || v.soldN > 2) return;
+      const by = v.list.filter((i) => (i.sure || i.look) && i.thumb).sort((a, b) => b.sure - a.sure || b.sold - a.sold || b.pts - a.pts)[0]; if (!by) return;
+      const also = (p, w) => p.then((l) => l.map((i) => ({ i, w })), () => []), q = keyword([{ title: by.name }], 5)?.query; // a second look that fails leaves the first answer whole
+      second = Promise.all([photo(by.thumb.replace("/thumb/item/webp/", "/thumb/item/jpeg/")).then((pic) => (pic && pic.size < 400000 && !/webp/.test(pic.type) ? also(mercari.byImage(pic), 1) : [])), ...(q ? [also(mercari.search(q, "sold", 40), 2), also(yahoo.search(q, "sold", 25), 1.8)] : [])]);
+    };
     // shops Lens found: their picture must pass the same check before they get a button
     all.push(...matches.filter((m) => m.thumb && m.pts === undefined && shopOf(m) && shopOf(m) !== "Mercari" && ![...pool.values()].some((i) => i.url === m.link)).slice(0, 12).map((i) => ({ i })));
-    let at = 0; const lane = async () => { while (at < all.length) { const { i } = all[at++], b = await photo(i.thumb); if (b) { try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { i.pts = -1; } } if (job.onPart && at % 12 === 0) job.onPart(done()); } };
+    let at = 0; const lane = async () => { while (at < all.length) { await check(all[at++].i); if (job.onPart && at % 12 === 0) job.onPart(done()); if (at === Math.ceil(all.length * 0.6)) more(); } };
     await Promise.all(Array.from({ length: 6 }, lane));
     // shops showing this very picture: read what they ask for it
     const ask = matches.filter((m) => m.same && !isYen(m) && shopPage(m)).slice(0, 5); await Promise.all(ask.map(async (m) => { m.ask = await shopPrice(m.link); if (m.ask.price) Object.assign(m, { price: m.ask.price, cur: "¥", priceText: "", sold: m.sold ?? m.ask.sold }); }));
-    // only one or two sales behind the price: look again, this time with the clean photo and the full name of the listing that matched. Costs no Lens search.
-    const v1 = verdict([...pool.values()], kw, matches);
-    // (Mercari's picture search refuses webp, so its jpeg copy is fetched)
-    if (!job.query && !bar && (v1.status === "real" || v1.status === "sale" || v1.from === "look") && v1.soldN < 3) {
-      step("กำลังตรวจซ้ำ…"); const by = v1.list.filter((i) => (i.sure || i.look) && i.thumb).sort((a, b) => b.sure - a.sure || b.sold - a.sold || b.pts - a.pts)[0], had = new Set(pool.keys());
-      if (by) {
-        const pic = await photo(by.thumb.replace("/thumb/item/webp/", "/thumb/item/jpeg/")), q = keyword([{ title: by.name }], 5)?.query, more = [];
-        const also = (p, w) => p.then((l) => add(l, w), () => {}); // a second look that fails leaves the first answer whole
-        if (pic && pic.size < 400000 && !/webp/.test(pic.type)) more.push(also(mercari.byImage(pic), 1)); if (q) more.push(also(mercari.search(q, "sold", 40), 2), also(yahoo.search(q, "sold", 25), 1.8));
-        await Promise.all(more); const extra = [...pool.entries()].filter(([k, i]) => !had.has(k) && i.thumb).map(([, i]) => i).sort((a, b) => b.w - a.w).slice(0, 40); let n = 0;
-        await Promise.all(Array.from({ length: 6 }, async () => { while (n < extra.length) { const i = extra[n++], b = await photo(i.thumb); if (b) try { const c = await job.cmp.same(ref, b); if (c) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { /* left unproven */ } } }));
-        again = true;
-      }
+    more(); if (second) {
+      step("กำลังตรวจซ้ำ…"); for (const l of await second) l.forEach(({ i, w }) => add([i], w));
+      const extra = [...pool.entries()].filter(([k, i]) => !had.has(k) && i.thumb).map(([, i]) => i).sort((a, b) => b.w - a.w).slice(0, 40); let n = 0;
+      await Promise.all(Array.from({ length: 6 }, async () => { while (n < extra.length) await check(extra[n++]); })); again = true;
     }
   } finally { job.cmp.drop(ref); }
   const v = verdict([...pool.values()], kw, matches), shops = [];
@@ -143,14 +152,8 @@ export function barcodeHits(items) {
 
 /** A page that may sell the thing: not a blog, news, video, social or search page. */
 export const shopPage = (m) => !!shopOf(m) || (!/facebook|instagram|pinterest|twitter|\/\/x\.com|youtube|tiktok|reddit|threads\.|ameblo|blog|news|prtimes|dengeki|famitsu|natalie|livedoor|impress|hatena|note\.com|wiki|\/search|article|review/i.test(m.link) && /^https?:\/\/[^/]+\/.*[\w-]/.test(m.link));
-/** Where to look on when the app found no exact match: up to three of the Lens pages, those showing this very picture first. [{n (index), by:"photo"|"lens"}] */
-export function nextPlaces(matches, type) {
-  const l = matches.map((m, n) => ({ m, n, by: m.same ? "photo" : "lens" })).filter(({ m, n, by }) => shopPage(m) && (by === "photo" || n < 12) && (!type || !typeOf(m.title) || typeOf(m.title) === type));
-  l.sort((a, b) => (b.by === "photo") - (a.by === "photo") || (!!type && (typeOf(b.m.title) === type) - (typeOf(a.m.title) === type)) || (siteRank(a.m) > 4) - (siteRank(b.m) > 4) || a.n - b.n);
-  const s = l.some((x) => x.by === "photo") ? l.filter((x) => x.by === "photo") : l; return s.slice(0, 3).map(({ n, by }) => ({ n, by }));
-}
 /** Name of the shop when the link is a page selling one thing there, else null (search pages, price archives, buy-back pages, news, social media). */
-const SHOPS = [["Mercari", /jp\.mercari\.com\/(item|shops\/product)\//], ["Yahoo Japan", /auctions\.yahoo\.co\.jp\/(jp\/)?auction\/|paypayfleamarket\.yahoo\.co\.jp\/item\//], ["Suruga-ya", /suruga-ya\.(jp|com\/(en|ja))\/product\//], ["Rakuma", /(item\.)?fril\.jp\/|rakuma\.rakuten\.co\.jp\/item/], ["Lashinbang", /lashinbang\.com\/products?\//], ["Mandarake", /mandarake\.co\.jp\/.*item/], ["Hard Off", /netmall\.hardoff\.co\.jp\/product\//], ["Book Off", /bookoffonline\.co\.jp\/|shopping\.bookoff\.co\.jp\/used\//], ["Toranoana", /toranoana\.jp\/.*item\//], ["Melonbooks", /melonbooks\.co\.jp\/detail/], ["AmiAmi", /amiami\.(jp|com)\/.*detail/], ["Animate", /animate-onlineshop\.jp\/.*(pd|products?)\//], ["eBay", /ebay\.[a-z.]+\/itm\//]];
+const SHOPS = [["Mercari", /jp\.mercari\.com\/(?:en\/)?(item|shops\/product)\//], ["Yahoo Japan", /auctions\.yahoo\.co\.jp\/(jp\/)?auction\/|paypayfleamarket\.yahoo\.co\.jp\/item\//], ["Suruga-ya", /suruga-ya\.(jp|com\/(en|ja))\/product\//], ["Rakuma", /(item\.)?fril\.jp\/|rakuma\.rakuten\.co\.jp\/item/], ["Lashinbang", /lashinbang\.com\/products?\//], ["Mandarake", /mandarake\.co\.jp\/.*item/], ["Hard Off", /netmall\.hardoff\.co\.jp\/product\//], ["Book Off", /bookoffonline\.co\.jp\/|shopping\.bookoff\.co\.jp\/used\//], ["Toranoana", /toranoana\.jp\/.*item\//], ["Melonbooks", /melonbooks\.co\.jp\/detail/], ["AmiAmi", /amiami\.(jp|com)\/.*detail/], ["Animate", /animate-onlineshop\.jp\/.*(pd|products?)\//], ["eBay", /ebay\.[a-z.]+\/itm\//]];
 export const shopOf = (m) => SHOPS.find(([, re]) => re.test(m.url || m.link || ""))?.[0] || null;
 /** {shop: [listings, best first]}. Same picture and same kind of goods; still for sale before sold, alone before in a set, then cheapest. */
 export function sellers(items, matches, kw, type, floor = 0) {
@@ -265,8 +268,7 @@ export function verdict(items, kw, matches) {
   out.offers = sale.length + lSale.length; out.past = odd.length && odd.some((i) => !sold.includes(i)) ? { price: max(odd).price, url: max(odd).url } : null;
   if (sold.length) { say(mixed ? "est" : "real", "photo", sold); out.sold = max(sold); if (sold.length > 3) { out.q1 = part(sold, 0.25); out.q3 = part(sold, 0.75); } }
   else if (lSold.length > 1 || (lSold.length && !sale.length) || (sale.length && near2.length && median(near2) < min(sale).price)) {
-    say("est", "look", near2.length > lSold.length ? near2 : lSold); out.q1 = out.low; out.q3 = out.high; out.unsure = out.soldN > 1 ? out.high > 2.5 * out.low : usual > 2 * out.price || usual < out.price / 2;
-    if (out.unsure && out.soldN === 1) { out.q1 = Math.min(out.price, usual); out.q3 = Math.max(out.price, usual); }
+    say("est", "look", near2.length > lSold.length ? near2 : lSold); out.q1 = out.low; out.q3 = out.high; out.unsure = out.soldN > 1 ? out.high > 2.5 * out.low : false; // listings that only share the name never widen it
   } else if (sale.length) say("sale", "photo", sale, out.past && sale.length > 1 ? median(sale) : min(sale).price); // the very item, on offer now, beats any guess from similar titles
   else if (tinted.some((i) => i.sold)) { say("est", "photo", tinted.filter((i) => i.sold)); out.recolor = true; }
   else if (small.length) say("est", "photo", small);
@@ -290,7 +292,6 @@ export function verdict(items, kw, matches) {
   out.list = [...mark(once(lots), false).map((i) => ({ ...i, lot: true, pcs: pieces(i.name) })), ...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: i.sold || lSale.includes(i), used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once(tinted), false, !!out.recolor).map((i) => ({ ...i, recolor: true })), ...mark(once([...same, ...small]), false), ...once(vague ? [] : lens.filter((i) => differs(i, type))).map((i) => ({ ...i, sure: false, alike: true, used: out.from === "listing" && tSold.includes(i) })), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
   // Lens cannot tell a badge from a stand here and no picture settled it: only a range is honest
   if (!type && kw?.kinds?.length > 1 && out.status === "est" && out.from === "listing") Object.assign(out, { unsure: true, q1: out.low, q3: out.high, toss: kw.kinds });
-  out.next = out.status === "real" || out.status === "sale" || out.from === "look" ? [] : nextPlaces(matches, type);
   out.unknown = vague && out.status === "none";
   // why this price turned up, for every price that does not come from the item's own picture
   const used = out.status === "real" ? sold : out.list.filter((i) => i.used), few = !used.length || used.filter((i) => textMatch(i.name, words) === 1).length < used.length / 2;
@@ -304,6 +305,20 @@ export function verdict(items, kw, matches) {
   out.title = ok[0]?.name || look.filter((i) => i.lens < 3).sort((a, b) => a.lens - b.lens)[0]?.name || kw?.title || same[0]?.name || "";
   return out;
 }
+/** Does the answer speak of this very item? The owner (26 Dec 2026): a price, a range, a count or a hint taken from something that only shares the name is useless and misleads.
+ *  Yes = a picture that matched (also in another colour, in a set photo or in another shop), a line the owner picked, or a sold listing among the first five that Google Lens put next to the photo. */
+export function mine(r) {
+  if (!r || r.status === "none" || !r.price) return false; if (r.status === "real" || r.status === "sale" || r.from === "line") return true;
+  if (r.from === "look") return r.list.some((i) => i.used && i.sold && (i.lens < 5 || i.pts >= 8));
+  return /^(kinds|recolor|group|shop)$/.test(r.why);
+}
+/** The pages whose picture is closest to the item, for the owner's eyes: those that passed the picture check, then the first ones Lens gave; a price that can be read comes before none.
+ *  [{m, n (index), set}], four at most. */
+export function closest(r) {
+  const l = (r?.lens || []).map((m, n) => ({ m, n, set: isLot(m.title) })).filter(({ m }) => shopPage(m) && !isDeal(m.title)), had = new Set(), pick = l.filter((x) => (x.m.same || x.n < 6) && !had.has(x.m.link) && had.add(x.m.link));
+  const rank = ({ m }) => (m.same ? 0 : 4) + (isYen(m) ? (shopOf(m) && siteRank(m) < 4 ? 0 : 1) : m.ask?.no === "ended" ? 3 : 2);
+  return pick.sort((a, b) => rank(a) - rank(b) || a.n - b.n).slice(0, 4);
+}
 /** The owner's own rule (25 Dec 2026). "high" = every past sale of this very item was dear and what is on sale now is dear too, or gone.
  *  "low" = most copies go for little, however many there are. Everything else is "check", with the reason:
  *  once = one sale only, offer = nobody bought at that price yet, cheaper = on sale now for much less, mixed = both dear and cheap sales,
@@ -315,28 +330,25 @@ export function verdict(items, kw, matches) {
 export function judge(r, hot) {
   const j = leaning(weigh(r, hot), r, hot); return j.k !== "check" && j.k !== "high" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
 }
-/** Never seen in a matching picture, yet every similar listing points one way: three sales at least, three quarters of them dear, and nobody
- *  offers one for less. 61 of the 65 items it was set on were dear. The cheap side gets no such rule: a miss there is a dear piece left behind. */
-const dearAlike = (r, hot) => { const l = (r.list || []).filter((i) => i.used), o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other); return r.words > 2 && l.length > 2 && part(l, 0.25) >= hot && o.every((i) => i.price >= hot); };
 /** The owner's rule (25 Dec 2026): two copies of this very item on sale for little, and fewer people asking a dear price, means it can be had cheaply, whatever it once went for. */
 const cheapNow = (r, hot) => { const o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other && !i.recolor && (i.sure || i.look)), n = o.filter((i) => i.price < 0.7 * hot).length; return n > 1 && o.filter((i) => i.price >= hot).length < n; };
 /** The owner wants few things left to look up (25 Dec 2026). Set on 696 sold items: "up" was dear 4 times in 5; "down" was dear 1 time in 12.
  *  What people ask for now has to agree, which is what gave most of the wrong ones away. */
 function leaning(j, r, hot) {
   if (/^(mixed|cheaper|once|offer)$/.test(j.by) && cheapNow(r, hot)) return { ...j, k: "low", by: "now" };
-  if (j.k !== "check" || !/^(name|once|offer|kinds)$/.test(j.by)) return j;
+  if (j.k !== "check" || !/^(near|once|offer|kinds)$/.test(j.by)) return j;
   const l = r.list || [], used = l.filter((i) => i.used), on = l.filter((i) => !i.sold && !i.lot && !i.other), own = on.filter((i) => i.sure || i.look), o = own.length ? own : on, ask = o.length ? part(o, 0.5) : null;
   if (r.price >= hot && !(ask < 0.7 * hot && ask !== null)) return { ...j, k: "up" };
   if (j.lean === "low" && !(ask >= hot) && (used.length < 3 || part(used, 0.9) < 1.25 * hot)) return { ...j, k: "down" };
-  if (j.by === "name" && r.price < 0.5 * hot && !(ask >= 0.7 * hot)) return { ...j, k: "down" }; // a few dear ones among them, yet most go for little and nobody asks much
+  if (j.by === "near" && r.price < 0.5 * hot && !(ask >= 0.7 * hot)) return { ...j, k: "down" }; // a few dear ones among them, yet most go for little and nobody asks much
   return j;
 }
 function weigh(r, hot) {
-  if (!r || r.status === "none") return { k: "check", by: "none", maybe: false, lean: "" };
+  if (!mine(r)) return { k: "check", by: r?.price ? "name" : "none", maybe: false, lean: "" };
   const lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, same = r.saleFrom !== "name" ? r.sale : null, sold = r.status !== "sale";
   const maybe = Math.max(r.price, hi, same?.price || 0, r.parcel || 0, r.kinds ? Math.max(...Object.values(r.kinds)) : 0, r.choose ? Math.max(...r.lines.map((l) => l.price)) : 0, (r.rare?.price || 0) / 1.5) >= hot, lean = lo >= hot ? "high" : maybe ? "mid" : "low", is = (k, by = "") => ({ k, by, maybe, lean });
   if (r.kinds) return maybe ? is("check", "kinds") : is("low");
-  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return dearAlike(r, hot) ? is("up", "alike") : is("check", "name");
+  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return is("check", "near");
   if (r.choose) return maybe ? is("check", "lines") : is("low");
   if (r.parcel) return is("check", "parcel");
   if (!sold) return r.price >= hot ? is("check", "offer") : r.past && r.offers < 2 ? is("check", "mixed") : is("low");
@@ -348,12 +360,6 @@ export function seen(r, hot) {
   const all = (r.list || []).filter((i) => !i.lot && !i.other), mine = all.filter((i) => (i.sure || i.look) && !i.recolor), exact = mine.length > 0, l = exact ? mine : all.filter((i) => i.used || !i.sold);
   return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"], ...(l.some((i) => i.src === "rakuma") ? [["rakuma", "Rakuma"]] : [])].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => (e.site || "").startsWith(name)) }; }) };
 }
-/** No matching picture: the likeliest listings of each price level, three dear and three cheap at most, for the owner's eyes to match against the item. */
-export function rivals(r, hot) {
-  if (seen(r, hot).exact) return []; const l = (r.list || []).filter((i) => !i.lot && !i.other && i.thumb && (i.used || !i.sold)).sort((a, b) => (b.pts || 0) - (a.pts || 0) || (a.lens ?? 99) - (b.lens ?? 99) || b.sold - a.sold);
-  const pick = (f) => { const out = []; for (const i of l.filter(f)) if (out.length < 3 && !out.some((x) => x.name === i.name)) out.push(i); return out; }, a = pick((i) => i.price >= hot), b = pick((i) => i.price < hot);
-  return a.length + b.length < 2 ? [] : seen(r, hot).dear * 2 >= seen(r, hot).n ? [...a, ...b] : [...b, ...a]; // the commoner level first
-}
 /** Listings of this very item, whichever site: parcels, other lines and other colours left out. */
 const own = (r) => (r?.list || []).filter((i) => (i.sure || i.look) && !i.lot && !i.other && !i.recolor);
 /** Words in the name that go with goods few people could get. Cheap-looking items carrying one were dear 21 times in 100, the others 5 (888 sold items). */
@@ -364,7 +370,9 @@ const FEWWORD = [["free", /非売品|当選|抽選|配布/], ["event", /会場|�
  *  top = most of that name went for little but one was dear.
  *  The last four are only news when the price looks cheap or unsettled. */
 export function special(r, hot, told) {
-  if (!r || r.unknown || !r.query) return []; if (r.status === "none") return r.errs?.length ? [] : [{ k: "never" }]; const l = own(r), p = l.map((i) => i.price).sort((a, b) => a - b), out = [], k = judge(r, hot).k;
+  if (!r || r.unknown || !r.query) return [];
+  // the picture was found in a shop, so the name is right, yet nobody was ever seen selling one
+  if (r.status === "none") return r.errs?.length || !r.lens?.some((m) => m.same) ? [] : [{ k: "never" }]; if (!mine(r)) return []; const l = own(r).filter((i) => i.sure || i.pts >= 8), p = l.map((i) => i.price).sort((a, b) => a - b), out = [], k = judge(r, hot).k;
   if (r.errs?.length); else if (l.length === 1) out.push({ k: "only", sold: !!l[0].sold }); else if (l.length > 1 && l.length < 4 && l.every((i) => i.sold)) out.push({ k: "gone", n: l.length });
   if (!r.errs?.length && l.length === 2 && p[1] >= hot && p[1] >= 3 * p[0]) out.push({ k: "split", lo: p[0], hi: p[1] });
   if (k !== "high" && /few|both/.test(told?.side || "")) out.push({ k: "story" });

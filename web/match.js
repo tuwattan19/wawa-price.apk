@@ -17,6 +17,13 @@ const SHOPLIKE = /mercari|メルカリ|フリマ|yahoo|ヤフオク|ラクマ|�
 
 /** -> { title, words:[strongest agreement first] , query } or null when the matches say nothing usable. */
 export function keyword(matches, max = 5) {
+  const k = agreed(matches, max); if (!k) return k;
+  // the closest pictures come first. When not one of the first four carries a word of the name the longer list agreed on, and two of them share a product name of their own, that name is the item (a small trading figure, among robots that look like it)
+  const first = matches.slice(0, 4).map((m) => norm(cleanTitle(m.title))).filter((n) => JP.test(n)); if (first.some((n) => k.words.some((w) => n.includes(norm(w))))) return k;
+  const head = [...new Set(matches.slice(0, 4).flatMap((m) => tokens(m.title)))].map(norm).filter((n) => n.length > 5 && !PLAIN.test(n) && first.filter((x) => x.includes(n)).length > 1);
+  return (head.length && agreed(matches.filter((m, i) => i < 4 || head.some((h) => norm(cleanTitle(m.title)).includes(h))), max)) || k;
+}
+function agreed(matches, max) {
   const top = matches.slice(0, 20).map((m, i) => ({ m, i, t: cleanTitle(m.title), n: norm(cleanTitle(m.title)), w: (1 / (1 + i * 0.12)) * (SHOPLIKE.test((m.source || "") + (m.link || "")) ? 1.6 : 1) * (m.same ? 1.6 : 1) })).filter((x) => x.t);
   if (!top.length) return null;
   const score = (tok) => { const n = norm(tok); return n.length < 2 ? 0 : top.reduce((s, x) => s + (x.n.includes(n) ? x.w : 0), 0); };

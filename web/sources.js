@@ -102,6 +102,13 @@ export const yahoo = {
   async get(id) {
     try { const d = json(Y, await yGate(() => http(Y, `https://paypayfleamarket.yahoo.co.jp/api/item/v2/items/${id}`, {}, 8000))); return d.price > 0 ? { src: "yahoo", id: d.id, name: d.title || "", price: d.price, sold: d.status !== "OPEN", thumb: d.images?.[0]?.url || d.thumbnailImageUrl || "", url: `https://paypayfleamarket.yahoo.co.jp/item/${d.id}` } : null; } catch { return null; }
   },
+  /** One auction by id, also one that ended long ago: a sale with its date, or {ended: true} when nobody bid. Null when the page is gone. */
+  async page(id) {
+    try {
+      const t = await yGate(() => http(Y, `https://auctions.yahoo.co.jp/jp/auction/${id}`, { headers: { "accept-language": "ja" } }, 8000)), p = json(Y, t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)[1]).props, d = (p.initialState || p.pageProps.initialState).item.detail.item, at = Date.parse(d.endTime) || 0, over = at < Date.now();
+      return { src: "yahoo", id: d.auctionId, name: d.title || "", price: Number(d.price) || 0, sold: over, ended: over && !d.bids, at, thumb: d.img?.[0]?.thumbnail || "", url: `https://auctions.yahoo.co.jp/jp/auction/${id}` };
+    } catch { return null; }
+  },
   search: (q, st, n = 50) => once(`y ${st} ${n} ${q}`, async () => {
     const url = st === "sold" ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}&b=1&n=${n}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}&b=1&n=${n}`;
     let begun; const began = new Promise((r) => { begun = r; });
@@ -174,7 +181,7 @@ export const shopPrice = (url) => once("p " + url, async () => {
 });
 
 /** True only when the page says it no longer exists. A shop that blocks programs (Suruga-ya) still opens in the browser. */
-export const gone = (url, ms = 6000) => Promise.race([fetch(url).then((r) => r.status === 404 || r.status === 410, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
+export const gone = (url, ms = 6000) => once("g " + url, () => Promise.race([fetch(url).then((r) => r.status === 404 || r.status === 410, () => false), new Promise((r) => setTimeout(() => r(false), ms))]));
 
 // Android fetches only a handful of addresses side by side: hundreds of photos in that queue made Yahoo's pages wait past their time limit
 const pGate = gate(() => (pages ? 3 : 12));
