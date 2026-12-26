@@ -1,0 +1,11 @@
+// The Google Sheet script against a stand-in sheet: append, update in place, delete, never touch what the owner typed.
+import fs from "fs"; import assert from "node:assert/strict"; import vm from "vm";
+const g = []; const cell = (y, x, h = 1, w = 1) => { const o = { getValues: () => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => g[y - 1 + i]?.[x - 1 + j] ?? "")), setValue: (v) => { while (g.length < y) g.push([]); g[y - 1][x - 1] = v; return o; } }; for (const f of ["setFontWeight", "setWrap", "setVerticalAlignment"]) o[f] = () => o; return o; };
+let made = false; const sheet = { getLastColumn: () => Math.max(0, ...g.map((r) => r.length)), getLastRow: () => g.length, getRange: cell, setFrozenRows() {}, setRowHeight() {}, deleteRow: (y) => g.splice(y - 1, 1) };
+const c = vm.createContext({ LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }, SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: () => (made ? sheet : null), insertSheet: () => ((made = true), sheet) }), newCellImage: () => ({ setSourceUrl: (u) => ({ build: () => "IMG" + u }) }) }, ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType: () => t }) } });
+vm.runInContext(fs.readFileSync(new URL("../sheet/Code.gs", import.meta.url), "utf8"), c);
+const post = (d) => JSON.parse(c.doPost({ postData: { contents: JSON.stringify(d) } })), head = ["รูป", "ชื่อ", "ราคา", "ราคาขายจริง", "รหัส"], own = ["ราคาขายจริง"], R = (id, n, p) => ({ id, pic: "p", cells: { ชื่อ: n, ราคา: p } });
+assert.deepEqual(post({ head, own, rows: [R("a", "A", 1), R("b", "B", 2), R("c", "C", 3)] }), { ok: true, n: 3 }); assert.deepEqual(g[1], ["IMGp", "A", 1, , "a"].map((v) => v)); assert.equal(g.length, 4);
+g[0][5] = "ของฉัน"; g[1][5] = "x"; g[2][3] = 99; post({ head, own, rows: [R("b", "B2", 5)] }); assert.deepEqual([g[2][1], g[2][2], g[2][3], g.length], ["B2", 5, 99, 4]);
+post({ head, own, del: ["a", "b", "c", "zz"] }); assert.deepEqual(g.slice(1).map((r) => r[4]), ["a", "b"]); // both hold something the owner typed
+assert.equal(post({ head: [...head, "ใหม่"], own, rows: [{ id: "d", cells: { ใหม่: 7 } }] }).n, 3); assert.equal(g[0][6], "ใหม่"); assert.equal(g[3][6], 7); assert.equal(post(null).ok, false); assert.equal(JSON.parse(c.doGet()).ok, true); console.log("sheet ok");

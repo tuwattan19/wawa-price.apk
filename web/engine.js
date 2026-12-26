@@ -190,9 +190,10 @@ export const about = (names, base = []) => { const t = [...new Set(names.map((n)
 /** How many pieces a parcel says it holds, else 0. */
 export const pieces = (t) => { const n = [...(t || "").normalize("NFKC").matchAll(/(?<![\d.])(\d{1,3})\s*(?:点|個|枚|体|種|セット|本)(?!目)/g)].map((m) => +m[1]).filter((x) => x > 1); return n.length ? Math.max(...n) : 0; };
 const RESERVED = /^[^\s]{0,14}様(?=[\s\u3000]|$)/; // "for buyer X": a price agreed with one person, often for several things
-const JUNK = /ジャンク|難あり|訳あり|破損|欠品|欠け|空箱|箱のみ/;
+export const EMPTY = /空き?箱|(?<!外)箱のみ(?!開封|未|傷|痛)/; // the box alone is another thing, not the thing in bad shape
 export function verdict(items, kw, matches) {
-  const whole = items.filter((i) => !JUNK.test(i.name) && !i.poor); if (whole.filter((i) => i.sold).length > 2) items = whole; // damaged copies sell for less
+  // the state of a copy never moves the price: the owner weighs that by eye (their rule, 26 Dec 2026)
+  const whole = items.filter((i) => !EMPTY.test(i.name)); if (whole.length) items = whole;
   const words = kw?.words || [];
   // points that agree over a small part only (a shiny sleeve, a tilted phone) are proof when the name says the same thing too. 70 such photos of the
   // owner's own goods were looked at one by one: all showed the item. Sisters in one frame carry another character's name.

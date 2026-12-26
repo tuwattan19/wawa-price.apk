@@ -110,3 +110,10 @@ a.src.in { display:inline-flex; width:auto; min-height:40px; padding:0 4px; }
 /* striking out listings of something else */
 .cutask { padding:8px 10px 0; } .cutask .icon { width:100%; } .cutbar { position:sticky; top:68px; z-index:15; display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--gold); border-block:2px solid var(--goldline); font-weight:700; font-size:16px; } .cutbar span { flex:1; } .cutbar .done { background:var(--blue); color:#fff; }
 button.cell { padding:0 0 6px; min-width:0; } .cell em { position:absolute; left:0; right:0; top:0; padding:5px 0; background:rgba(179,38,30,.92); color:#fff; font-style:normal; font-size:13px; font-weight:700; }
+
+/* searches left, ticks, and the owner's table */
+.q { flex:none; min-width:62px; text-align:center; font-weight:800; font-size:18px; line-height:1.15; } .q small { display:block; font-size:12px; font-weight:500; color:var(--mute); }
+.tick { display:block; width:76px; min-height:48px; margin-top:6px; border-radius:10px; background:#fff; border:2px solid var(--line); font-size:16px; font-weight:700; padding:0; white-space:nowrap; } .tick.on { background:#e8f3ec; border-color:var(--green); color:var(--green); }
+.hold { margin:4px 10px 10px; } .hold button { width:100%; min-height:60px; border-radius:14px; background:#fff; border:2px solid var(--line); font-size:20px; font-weight:700; } .hold.on button { background:#e8f3ec; border-color:var(--green); color:var(--green); } .hold small { display:block; margin:6px 4px 0; color:var(--mute); } .hold .field { margin:8px 0 0; }
+.keptgo { display:flex; flex-direction:column; gap:8px; padding:0 10px 12px; } .when { padding:8px 12px; background:#ece7db; font-weight:700; font-size:16px; }
+.cell .st { font-size:12.5px; line-height:1.35; color:#4a4741; } .cell .st.bad { color:var(--red); font-weight:600; }

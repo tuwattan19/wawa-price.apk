@@ -61,7 +61,7 @@ const cond = (keyword, status, sort, order) => ({
   itemConditionId: [], shippingPayerId: [], shippingFromArea: [], shippingMethod: [], colorId: [], hasCoupon: false, attributes: [], itemTypes: [], skuIds: [], shopIds: [], excludeShippingMethodIds: [],
 });
 const mItem = (i) => ({
-  src: "mercari", id: i.id, name: i.name || "", price: Number(i.price), sold: /SOLD|TRADING/i.test(i.status || ""), at: Number(i.updated) * 1000 || 0, poor: Number(i.itemConditionId) > 4, thumb: (i.thumbnails || [])[0] || "",
+  src: "mercari", id: i.id, name: i.name || "", price: Number(i.price), sold: /SOLD|TRADING/i.test(i.status || ""), at: Number(i.updated) * 1000 || 0, cond: Number(i.itemConditionId) || 0, thumb: (i.thumbnails || [])[0] || "",
   url: `https://jp.mercari.com/${i.itemType === "ITEM_TYPE_BEYOND" ? "shops/product" : "item"}/${i.id}`,
 });
 const mList = (j) => { if (!Array.isArray(j.items)) throw new SiteError(M, "PARSE", JSON.stringify(j)); return j.items.filter((i) => !i.isNoPrice && Number(i.price) > 0).map(mItem); };
@@ -95,6 +95,8 @@ export const mercari = {
 
 // ---------------------------------------------------------------- Yahoo! Auctions (also lists Yahoo! Flea Market items)
 const Y = "Yahoo Japan", yGate = gate(4);
+/** Both sites use the same six grades, 1 = new and unused to 6 = bad all over; 0 = the seller did not say. */
+const yCond = (c) => ({ NEW: 1, USED10: 2, USED20: 3, USED40: 4, USED60: 5, USED80: 6 }[String(c || "").toUpperCase()] || 0);
 export const yahoo = {
   /** One Flea Market listing by id (the ones Lens links to), or null when it was removed. */
   async get(id) {
@@ -107,7 +109,7 @@ export const yahoo = {
       const m = t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/); if (!m) throw new SiteError(Y, "PARSE", t.slice(0, 160));
       const j = json(Y, m[1]), s = (j.props?.initialState || j.props?.pageProps?.initialState)?.search; if (!s) throw new SiteError(Y, "PARSE", "no search");
       return (s.items?.listing?.items || []).filter((i) => !i.isNoPrice).map((i) => ({
-        src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /USED[68]0/.test(i.itemCondition || ""), thumb: i.imageUrl || "",
+        src: "yahoo", id: i.auctionId, name: i.title || "", price: Number(i.price ?? i.currentPrice ?? i.buyNowPrice) || 0, sold: st === "sold", at: Date.parse(i.endTime) || 0, cond: yCond(i.itemCondition), thumb: i.imageUrl || "",
         url: i.isFleamarketItem ? `https://paypayfleamarket.yahoo.co.jp/item/${i.auctionId}` : `https://auctions.yahoo.co.jp/jp/auction/${i.auctionId}`,
       })).filter((i) => i.price > 0);
     });
@@ -118,7 +120,7 @@ export const yahoo = {
 };
 const F = "Yahoo Flea Market", fGate = gate(4);
 const flea = async (q, st, n) => (json(F, await fGate(() => http(F, `https://paypayfleamarket.yahoo.co.jp/api/v1/search?query=${encodeURIComponent(q)}&results=${n}&sort=ranking&order=ASC&webp=false&itemStatus=${st === "sold" ? "sold" : "open"}`, {}, 20000))).items || [])
-  .filter((i) => i.price > 0 && (i.itemStatus === "OPEN") !== (st === "sold")).map((i) => ({ src: "yahoo", id: i.id, name: i.title || "", price: Number(i.price), sold: st === "sold", at: Date.parse(i.endTime) || 0, poor: /used[68]0/i.test(i.condition || ""), thumb: (i.thumbnailImageUrl || "").replace("w=600&h=600", "w=300&h=300"), url: `https://paypayfleamarket.yahoo.co.jp/item/${i.id}` }));
+  .filter((i) => i.price > 0 && (i.itemStatus === "OPEN") !== (st === "sold")).map((i) => ({ src: "yahoo", id: i.id, name: i.title || "", price: Number(i.price), sold: st === "sold", at: Date.parse(i.endTime) || 0, cond: yCond(i.condition), thumb: (i.thumbnailImageUrl || "").replace("w=600&h=600", "w=300&h=300"), url: `https://paypayfleamarket.yahoo.co.jp/item/${i.id}` }));
 
 // ---------------------------------------------------------------- Google Lens through SerpApi (250 free searches a month)
 const L = "Google Lens", lGate = gate(5), SA = "https://serpapi.com";
@@ -192,3 +194,11 @@ export function pagePrice(html, url = "") {
   const all = new Set([...plain(html).normalize("NFKC").matchAll(/([\d,]{3,})\s*円\s*(?:<[^>]*>\s*)*\(\s*(?:税込|内税)/g)].map((m) => num(m[1]))); return all.size === 1 ? out([...all][0], "JPY") : null;
 }
 const OWN = [[/yodobashi\.com\/product/, /¥([\d,]+)<span class="fs10">（税込/], [/hobbystock\.jp\/item/, /productInfo__sellingPrice">\s*([\d,]+)円/], [/goodsmile\.info\/.*product/, /<dd>\s*([\d,]+)円\s*（税込）/], [/toys-zero\.com\/\?pid/, /class="price">\s*([\d,]+)円/], [/alter-web\.jp\/products/, /<td>\s*([\d,]+)円\+税/], [/amazon\.co\.jp\/.*dp\//, /id="corePrice[\s\S]{0,3000}?a-offscreen">\s*¥([\d,]+)/]];
+
+// ---------------------------------------------------------------- the owner's own Google Sheet (script in sheet/Code.gs, set up once by the owner)
+const G = "Google Sheets", tell = (t) => { let j; try { j = JSON.parse(t); } catch { throw new SiteError(G, "ACCESS", t); } if (!j.ok) throw new SiteError(G, "SCRIPT", j.msg); return j; };
+export const sheet = {
+  ok: (url) => /^https:\/\/script\.google\.com\/(a\/)?macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/.test(url),
+  ping: async (url) => tell(await http(G, url, {}, 25000)),
+  send: async (url, data) => tell(await http(G, url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(data) }, 40000)),
+};
