@@ -42,6 +42,7 @@ jobs:
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "wawa-price.apk" --notes "ไฟล์ล่าสุดเสมอ โหลดทับได้เลย"
           gh release upload latest wawa-price.apk --clobber
   pages:
+    needs: apk # a failed price test must not reach the phones either
     continue-on-error: true
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }

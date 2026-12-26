@@ -12,7 +12,7 @@ const maybe = (i) => i.pts >= 8 && i.cover >= 0.37 && !isSame(i);
 const alone = (i) => i.area >= 0.28;
 /** The same drawing printed in another colour. A strong cast alone is the lamp: it runs from yellow to blue, so green lies midway between the
  *  other two (off stays small). 132 photos of the same goods in all sorts of light: 9 taken for another colour, 23 before this was looked at. */
-const otherHue = (c) => !!c.tint && (c.tint.left > 14 || (c.tint.gain > 2.4 && c.tint.off > Math.max(0.25, 0.22 * Math.log(c.tint.gain))));
+export const otherHue = (c) => !!c.tint && (c.tint.left > 14 || (c.tint.gain > 2.4 && c.tint.off > Math.max(0.25, 0.22 * Math.log(c.tint.gain))));
 /** Goods with a flat print. When Lens calls two of them alike and the picture check finds nothing in common, they were another drawing 10 times in 12
  *  (the owner's own items); figures and plush look different from every side, so there Lens keeps its say. */
 const FLAT = /色紙|タペストリー|缶バッジ|コースター|アクリル|ポストカード|ブロマイド|クリアファイル|キーホルダー|カード|タオル/;
