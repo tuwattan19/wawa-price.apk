@@ -39,7 +39,7 @@ export const isYen = (m) => m.price > 0 && /[¥￥円]|JPY/i.test(m.cur + m.pric
  * from = what the price rests on: "photo" (picture compared here), "look" (listings Lens calls the same thing), "listing" (similar titles), "site" (other shops).
  */
 export async function lookup(job) {
-  const errs = [], fail = (e) => { if (!errs.some((x) => x.message === e.message)) errs.push({ message: e.message || String(e), detail: e.detail || "", site: e.site || "" }); };
+  const errs = [], fail = (e, page = false) => { const had = errs.find((x) => x.message === e.message); if (had) had.page &&= page; else errs.push({ message: e.message || String(e), detail: e.detail || "", site: e.site || "", page }); };
   const ref = "r" + Math.random(), step = job.onStep || (() => {}), tried = new Map();
   /** One listing picture held against the item; asked twice, it answers from the first time. */
   const check = (i) => { if (!tried.has(i)) tried.set(i, (async () => {
@@ -69,7 +69,7 @@ export async function lookup(job) {
       // the small pictures Lens sends along: those that are this very item say best what it is called and what kind of goods it is
       const look = async (n) => { const b = matches[n].pts === undefined && matches[n].thumb && (await photo(matches[n].thumb, 6000)); if (b) try { const c = await job.cmp.same(ref, b); if (c) return { n, c }; } catch { /* no picture check for this one */ } };
       const seenPics = Promise.all(matches.slice(0, 24).map((_, n) => look(n)));
-      await Promise.all(read.map(async ({ n, get }) => { const i = await get; if (i?.ended) matches[n] = { ...matches[n], title: i.name, price: 0, ask: { no: "ended" } }; else if (i) { matches[n] = { ...matches[n], title: i.name, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold, at: i.at }; add([{ ...i, lens: n }], 6); } }));
+      await Promise.all(read.map(async ({ n, get }) => { const i = await get.catch((e) => { if (n < 5) fail(e, true); }); if (i?.ended) matches[n] = { ...matches[n], title: i.name, price: 0, ask: { no: "ended" } }; else if (i) { matches[n] = { ...matches[n], title: i.name, price: i.price, cur: "¥", priceText: `¥${i.price}`, sold: i.sold, at: i.at }; add([{ ...i, lens: n }], 6); } }));
       for (const x of await seenPics) if (x) matches[x.n] = { ...matches[x.n], pts: x.c.n, cover: x.c.cover, area: x.c.area, hue: otherHue(x.c), same: isSame({ pts: x.c.n, cover: x.c.cover }) };
       kw = keyword(matches);
     }
@@ -341,7 +341,9 @@ export function pin(r, urls, packs = {}) {
  *  "low" was dear about once in 9, so it is a hint and never a reason to skip.
  *  hot = the line in yen. maybe = something about it does reach that line, so it is worth a look first. */
 export function judge(r, hot) {
-  const j = leaning(weigh(r, hot), r, hot); return j.k !== "check" && j.k !== "high" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
+  let j = leaning(weigh(r, hot), r, hot);
+  if (r.from === "look" && /^(high|low)$/.test(j.k)) j = { ...j, k: j.k === "high" ? "up" : "down", by: "look" }; // only Google Lens calls it the same thing: it leans, the owner's tick settles it
+  return j.k !== "check" && j.k !== "high" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
 }
 /** The owner's rule (25 Dec 2026): two copies of this very item on sale for little, and fewer people asking a dear price, means it can be had cheaply, whatever it once went for. */
 const cheapNow = (r, hot) => { const o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other && !i.recolor && (i.sure || i.look)), n = o.filter((i) => i.price < 0.7 * hot).length; return n > 1 && o.filter((i) => i.price >= hot).length < n; };

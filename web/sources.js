@@ -33,6 +33,9 @@ function gate(n) { const max = typeof n === "function" ? n : () => n, q = []; le
 /** One quiet retry for a network hiccup; not for a refusal. */
 async function twice(fn) { try { return await fn(); } catch (e) { if (!/NET|HTTP 5|HTTP 429/.test(e.code || "")) throw e; await new Promise((r) => setTimeout(r, 1200)); return fn(); } }
 
+/** A listing that is gone gives null; a site that did not answer is said to have failed, or its price would be missing without a word. */
+const lost = (e) => { if (/NET|TIMEOUT|HTTP 5|HTTP 429/.test(e.code || "")) throw e; return null; };
+
 /** The same question asked again within ten minutes (cards of one series, a retry) is answered from memory; a failure is not kept. */
 const kept = new Map();
 function once(key, fn) {
@@ -87,9 +90,9 @@ export const mercari = {
   async get(id) {
     const u = "https://api.mercari.jp/items/get";
     try {
-      const d = json(M, await mGate(async () => http(M, `${u}?id=${id}`, { headers: await mHead(u, "GET") }, 12000))).data;
+      const d = json(M, await mGate(() => twice(async () => http(M, `${u}?id=${id}`, { headers: await mHead(u, "GET") }, 12000)))).data;
       return d?.price ? { ...mItem({ ...d, itemType: "" }), thumb: (d.thumbnails || [])[0] || "" } : null;
-    } catch { return null; }
+    } catch (e) { return lost(e); }
   },
 };
 
@@ -100,14 +103,14 @@ const yCond = (c) => ({ NEW: 1, USED10: 2, USED20: 3, USED40: 4, USED60: 5, USED
 export const yahoo = {
   /** One Flea Market listing by id (the ones Lens links to), or null when it was removed. */
   async get(id) {
-    try { const d = json(Y, await yGate(() => http(Y, `https://paypayfleamarket.yahoo.co.jp/api/item/v2/items/${id}`, {}, 8000))); return d.price > 0 ? { src: "yahoo", id: d.id, name: d.title || "", price: d.price, sold: d.status !== "OPEN", thumb: d.images?.[0]?.url || d.thumbnailImageUrl || "", url: `https://paypayfleamarket.yahoo.co.jp/item/${d.id}` } : null; } catch { return null; }
+    try { const d = json(Y, await yGate(() => twice(() => http(Y, `https://paypayfleamarket.yahoo.co.jp/api/item/v2/items/${id}`, {}, 8000)))); return d.price > 0 ? { src: "yahoo", id: d.id, name: d.title || "", price: d.price, sold: d.status !== "OPEN", thumb: d.images?.[0]?.url || d.thumbnailImageUrl || "", url: `https://paypayfleamarket.yahoo.co.jp/item/${d.id}` } : null; } catch (e) { return lost(e); }
   },
   /** One auction by id, also one that ended long ago: a sale with its date, or {ended: true} when nobody bid. Null when the page is gone. */
   async page(id) {
     try {
-      const t = await yGate(() => http(Y, `https://auctions.yahoo.co.jp/jp/auction/${id}`, { headers: { "accept-language": "ja" } }, 8000)), p = json(Y, t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)[1]).props, d = (p.initialState || p.pageProps.initialState).item.detail.item, at = Date.parse(d.endTime) || 0, over = at < Date.now();
+      const t = await yGate(() => twice(() => http(Y, `https://auctions.yahoo.co.jp/jp/auction/${id}`, { headers: { "accept-language": "ja" } }, 8000))), p = json(Y, t.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)[1]).props, d = (p.initialState || p.pageProps.initialState).item.detail.item, at = Date.parse(d.endTime) || 0, over = at < Date.now();
       return { src: "yahoo", id: d.auctionId, name: d.title || "", price: Number(d.price) || 0, sold: over, ended: over && !d.bids, at, thumb: d.img?.[0]?.thumbnail || "", url: `https://auctions.yahoo.co.jp/jp/auction/${id}` };
-    } catch { return null; }
+    } catch (e) { return lost(e); }
   },
   search: (q, st, n = 50) => once(`y ${st} ${n} ${q}`, async () => {
     const url = st === "sold" ? `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${encodeURIComponent(q)}&b=1&n=${n}` : `https://auctions.yahoo.co.jp/search/search?p=${encodeURIComponent(q)}&b=1&n=${n}`;
@@ -173,7 +176,7 @@ const sGate = gate(4);
 /** What the page behind a Lens link asks: {price (yen), sold, from ("USD 12" when converted)} or {no: "block" | "none" | "net"}. */
 export const shopPrice = (url) => once("p " + url, async () => {
   const [, a, b] = url.match(/jp\.mercari\.com\/(?:en\/)?item\/(m\d+)|paypayfleamarket\.yahoo\.co\.jp\/item\/(\w+)/) || [];
-  if (a || b) { const i = await (a ? mercari.get(a) : yahoo.get(b)); return i ? { price: i.price, sold: i.sold } : { no: "none" }; }
+  if (a || b) { let i; try { i = await (a ? mercari.get(a) : yahoo.get(b)); } catch { return { no: "net" }; } return i ? { price: i.price, sold: i.sold } : { no: "none" }; }
   try {
     const t = await sGate(() => Promise.race([fetch(url, { headers: { "accept-language": "ja" } }).then(async (r) => (r.ok ? r.text() : r.status === 404 || r.status === 410 ? "" : null)), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 15000))]));
     if (t === null) return { no: "block" }; const p = pagePrice(t, url); if (!p) return { no: "none" };
