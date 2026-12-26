@@ -58,15 +58,17 @@ export const isVague = (words) => words.length > 0 && words.every((w) => PLAIN.t
 const TYPES = [["色紙", /色紙|shikishi/i], ["タペストリー", /タペストリ|tapestry/i], ["缶バッジ", /缶バッ[ジチ]|バッジ|badge/i], ["コースター", /コースター|coaster/i], ["アクリル", /アクリル|アクスタ|アクキー/], ["ポストカード", /ポストカード|postcard|絵葉書/i], ["ブロマイド", /ブロマイド|生写真/],
   ["クリアファイル", /クリアファイル|clear file/i], ["ぬいぐるみ", /ぬいぐるみ|plush|寝そべり/i], ["フィギュア", /フィギュア|figure|figuarts|ねんどろいど|figma|プライズ|ソフビ|可動/i], ["同人誌", /同人誌|コミケ|C\d{2,3}\b/], ["キーホルダー", /キーホルダー|ストラップ|チャーム/], ["タオル", /タオル/], ["抱き枕", /抱き枕/], ["カード", /カード|トレカ|ヴァイス|遊戯王|ポケカ/], ["CD", /\bCD\b|DVD|Blu-?ray/i], ["Tシャツ", /Tシャツ|パーカー/]];
 export const typeOf = (t) => TYPES.find(([, re]) => re.test(t || ""))?.[0] || null;
-const KIT = /プラモ|ガンプラ|ガレージキット|ミニカー|模型|\b(HG|MG|RG|PG)[A-Z]*\b.*1\/\d+/i;
+const KIT = /プラモ|ガンプラ|ガレージキット|未組立|ミニカー|模型|\b(HG|MG|RG|PG)[A-Z]*\b.*1\/\d+/i, SOLO = /^\d+$|^ver\.?|賞$|周年|anniversary|^限定|^bandai$|^バンダイ$|^タカラ|^未組立|^プラモ|^グッドスマイル/i;
 /** Hobby Search (1999.co.jp) sells figures and model kits new, at the launch price; other goods get no link there. It blocks programs, so nothing is read:
- *  {url, price?} = this item's own page when Google Lens found it by picture, else {url} = its search with up to four words of the name. */
+ *  {url, price?} = this item's own page when Google Lens found it by picture, else {url} = its search with up to three words of the name. */
 export function hobbySearch(r) {
-  const kit = KIT.test(r.title || ""), own = r.lens.find((m) => m.same && /\b1999\.co\.jp\/(eng\/)?\d+/.test(m.link)); if (!r.query || (!kit && r.type !== "フィギュア")) return null;
-  if (own) return { url: own.link, price: /^(¥|￥|JPY|円)$/.test(own.cur) ? own.price : 0, own: true };
-  // the site wants every word: a series number, a version, a prize letter or "フィギュア" too many finds nothing
-  const all = r.query.split(" ").map((x) => x.replace(/^\d+\.(?=\D)/, "")), w = all.filter((x, n) => x && !PLAIN.test(x) && !KIT.test(x) && !/^\d+$|^ver\.?|賞$|周年|anniversary/i.test(x) && !all.some((y, k) => k !== n && y !== x && y.includes(x))).slice(0, 4);
-  return { url: `https://www.1999.co.jp/search?${kit ? (/ガンダム|ガンプラ|\b(HG|MG|RG|PG)/i.test(r.title) ? "typ1_c=109&cat=gundam" : "typ1_c=102&cat=plamo") : "typ1_c=101&cat=figure"}&sold=0&sortid=0&searchkey=${encodeURIComponent((w.length ? w : all).join(" "))}` };
+  const there = r.lens.filter((m) => /\b1999\.co\.jp\/(eng\/)?\d+/.test(m.link)), kit = !r.type && KIT.test(`${r.title} ${r.query}`); // goods with no kind of their own (a robot, a car): that shop files them under "完成品" or "プラモデル"
+  if (!r.query || !(kit || r.type === "フィギュア" || (!r.type && there.some((m) => /(完成品|プラモデル|フィギュア|ミニカー|Plastic model|Completed)\s*[|｜]/i.test(m.title))))) return null;
+  const own = there.find((m) => m.same); if (own) return { url: own.link, price: /^(¥|￥|JPY|円)$/.test(own.cur) ? own.price : 0, own: true };
+  // the site wants every word: a series number, a version, a prize letter, a maker or "フィギュア" too many finds nothing. Words one of its own titles carries are safe.
+  const all = r.query.normalize("NFKC").split(" ").map((x) => x.replace(/^\d+\.(?=\D)/, "")).filter(Boolean), w = all.filter((x, n) => !PLAIN.test(x) && !SOLO.test(x) && !/^\d+[a-z]$/.test(x) && !all.some((y, k) => k !== n && y !== x && y.includes(x)));
+  const known = there.map((m) => w.filter((x) => norm(m.title).includes(norm(x)))).sort((a, b) => b.length - a.length)[0] || [], q = (known.length > 1 ? known : w.length ? w : all).slice(0, 3).join(" ");
+  return { url: `https://www.1999.co.jp/search?typ1_c=101&cat=&sold=0&sortid=0&searchkey=${encodeURIComponent(q)}` }; // no cat: figures, finished robots and kits sit in different departments
 }
 export const isType = (t, kind) => !!TYPES.find(([k]) => k === kind)?.[1].test(t || "");
 /** Kind of goods most titles agree on, or null when they do not. */
