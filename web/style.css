@@ -119,9 +119,20 @@ button.cell { padding:0 0 6px; min-width:0; } .cell em { position:absolute; left
 .keptgo { display:flex; flex-direction:column; gap:8px; padding:0 10px 12px; } .when { padding:8px 12px; background:#ece7db; font-weight:700; font-size:16px; }
 .cell .st { font-size:12.5px; line-height:1.35; color:#4a4741; } .cell .st.bad { color:var(--red); font-weight:600; }
 .nears { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:0; } .next .nears { grid-template-columns:repeat(2,1fr); gap:10px; padding:0 10px 10px; }
-.near { display:flex; flex-direction:column; min-width:0; background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; text-align:center; text-decoration:none; color:inherit; padding-bottom:4px; }
+.near { display:flex; flex-direction:column; min-width:0; background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; text-align:center; } .near a { flex:1; min-width:0; text-decoration:none; color:inherit; padding-bottom:4px; display:flex; flex-direction:column; } .near.on { border:3px solid var(--green); }
 .near .ph { display:block; position:relative; width:100%; aspect-ratio:1; background:#eee; } .near img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; } .next .near img { object-fit:contain; background:#fff; }
 .near i { position:absolute; left:0; bottom:0; background:#1a6b3c; color:#fff; font-style:normal; font-size:12px; padding:1px 6px; border-radius:0 8px 0 0; }
 .near b { font-size:15px; line-height:1.4; white-space:nowrap; } .near.real b { color:var(--red); } .near.green b { color:var(--green); } .near small { font-size:12px; line-height:1.25; color:var(--mute); overflow-wrap:anywhere; } .near small.pack { color:#7a4a00; font-weight:700; }
 .nears .near small.b { display:none; } .next .near b { font-size:21px; } .next .near small, .next .near small.b { display:block; font-size:14px; }
 .self { margin:0 0 5px; font-size:14px; color:var(--mute); } .self b { font-size:18px; color:var(--ink); } tr.more td { border-top:0; padding-top:0; } tr.more:active { background:#f1ede3; }
+
+/* "this is the one": under every picture and page */
+.pin { width:100%; min-height:44px; border:0; border-top:1px solid var(--line); background:#f4f1ea; color:var(--ink); font-size:13px; font-weight:700; padding:0 2px; line-height:1.2; } .pin.on { background:var(--green); color:#fff; } .next .pin, .cw .pin { font-size:16px; min-height:48px; }
+.near i.top { background:#7a4a00; } .mine { font-size:14px; font-weight:700; color:var(--green); }
+.cw { display:flex; flex-direction:column; min-width:0; } .cw .cell { flex:1; } .cw .pin { border:1px solid var(--line); border-radius:0 0 10px 10px; font-size:14px; }
+.lp { display:flex; border-bottom:1px solid var(--line); } .lp .li { border-bottom:0; flex:1; min-width:0; padding-right:6px; } .lp .pin { width:62px; flex:none; border:0; border-left:1px solid var(--line); font-size:13px; }
+.hold small { display:block; font-size:14px; font-weight:500; } .kind b small { font-size:15px; font-weight:600; }
+/* finished searches kept on the phone */
+.scan { display:grid; grid-template-columns:1fr auto; gap:2px 10px; width:100%; text-align:left; background:#fff; border:0; border-bottom:1px solid var(--line); padding:12px; font-size:18px; } .scan small { font-size:16px; color:var(--mute); } .scan span { grid-column:1/-1; display:flex; gap:6px; } .scan img { width:72px; height:72px; object-fit:cover; border-radius:8px; background:#eee; }
+.big small { display:block; font-size:15px; font-weight:500; }
+.pin.pk.on { background:#7a4a00; } .memo { display:block; padding:0 10px 12px; font-size:15px; color:var(--mute); } .memo input { display:block; width:100%; box-sizing:border-box; min-height:48px; margin-top:4px; padding:0 10px; font:inherit; font-size:16px; color:var(--ink); background:#fff; border:1px solid var(--line); border-radius:10px; }

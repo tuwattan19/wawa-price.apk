@@ -289,7 +289,7 @@ export function verdict(items, kw, matches) {
   const got = new Set(), once = (l) => l.filter((i) => !got.has(i) && got.add(i)), others = lines.filter((l) => l.line !== line).flatMap((l) => near.filter((x) => x.t >= 0.5 && lineOf(x.i.name) === l.line).map((x) => x.i).slice(0, 30));
   // parcels holding this item: never part of its price, shown apart. A picture of it first, then those that only carry every word of its name.
   const lots = vague ? [] : [...same.filter((i) => isLot(i.name) || (!alone(i) && !small.includes(i))), ...same.filter((i) => extra && WITH.test(i.name)), ...items.filter((i) => !same.includes(i) && isLot(i.name) && !isDeal(i.name) && words.length > 1 && textMatch(i.name, words) === 1 && kind(i)).slice(0, 12)];
-  out.list = [...mark(once(lots), false).map((i) => ({ ...i, lot: true, pcs: pieces(i.name) })), ...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: i.sold || lSale.includes(i), used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once(tinted), false, !!out.recolor).map((i) => ({ ...i, recolor: true })), ...mark(once([...same, ...small]), false), ...once(vague ? [] : lens.filter((i) => differs(i, type))).map((i) => ({ ...i, sure: false, alike: true, used: out.from === "listing" && tSold.includes(i) })), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
+  out.list = [...mark(once(lots), false).map((i) => ({ ...i, lot: true, pcs: pieces(i.name) })), ...mark(once(ok), true), ...once(look).map((i) => ({ ...i, sure: false, look: i.sold || lSale.includes(i), used: out.from === "look" || (out.from === "listing" && tSold.includes(i)) })), ...mark(once(tinted), false, !!out.recolor).map((i) => ({ ...i, recolor: true })), ...mark(once([...same, ...small]), false).map((i) => (one(i) && kind(i) && isSame(i) && sister(i) ? { ...i, kin: true } : i)), ...once(vague ? [] : lens.filter((i) => differs(i, type))).map((i) => ({ ...i, sure: false, alike: true, used: out.from === "listing" && tSold.includes(i) })), ...mark(once(tSold.sort((a, b) => b.price - a.price).slice(0, 60)), false, out.from === "listing"), ...mark(once(tSale.sort((a, b) => a.price - b.price).slice(0, 24)), false), ...(out.lines ? once(others).map((i) => ({ ...i, other: lineOf(i.name) })) : [])];
   // Lens cannot tell a badge from a stand here and no picture settled it: only a range is honest
   if (!type && kw?.kinds?.length > 1 && out.status === "est" && out.from === "listing") Object.assign(out, { unsure: true, q1: out.low, q3: out.high, toss: kw.kinds });
   out.unknown = vague && out.status === "none";
@@ -309,15 +309,28 @@ export function verdict(items, kw, matches) {
  *  Yes = a picture that matched (also in another colour, in a set photo or in another shop), a line the owner picked, or a sold listing among the first five that Google Lens put next to the photo. */
 export function mine(r) {
   if (!r || r.status === "none" || !r.price) return false; if (r.status === "real" || r.status === "sale" || r.from === "line") return true;
-  if (r.from === "look") return r.list.some((i) => i.used && i.sold && (i.lens < 5 || i.pts >= 8));
+  if (r.from === "look") return !FLAT.test(r.type || "") && r.list.some((i) => i.used && i.sold && (i.lens < 5 || i.pts >= 8));
   return /^(kinds|recolor|group|shop)$/.test(r.why);
 }
 /** The pages whose picture is closest to the item, for the owner's eyes: those that passed the picture check, then the first ones Lens gave; a price that can be read comes before none.
  *  [{m, n (index), set}], four at most. */
 export function closest(r) {
-  const l = (r?.lens || []).map((m, n) => ({ m, n, set: isLot(m.title) })).filter(({ m }) => shopPage(m) && !isDeal(m.title)), had = new Set(), pick = l.filter((x) => (x.m.same || x.n < 6) && !had.has(x.m.link) && had.add(x.m.link));
+  const pins = (r?.list || []).filter((i) => i.pin).map((i) => ({ m: r.lens?.find((m) => m.link === i.url) || { link: i.url, title: i.name, thumb: i.thumb, site: i.src, price: i.price, cur: "¥", sold: i.sold, at: i.at }, n: -1, set: i.pack, pin: true })), had = new Set(pins.map((x) => x.m.link));
+  const l = (r?.lens || []).map((m, n) => ({ m, n, set: isLot(m.title) })).filter(({ m }) => shopPage(m) && !isDeal(m.title)), pick = l.filter((x) => (x.m.same || x.n < 8) && !had.has(x.m.link) && had.add(x.m.link));
   const rank = ({ m }) => (m.same ? 0 : 4) + (isYen(m) ? (shopOf(m) && siteRank(m) < 4 ? 0 : 1) : m.ask?.no === "ended" ? 3 : 2);
-  return pick.sort((a, b) => rank(a) - rank(b) || a.n - b.n).slice(0, 4);
+  const best = pick.find((x) => x.m.same) || pick.find((x) => x.m.ask?.no !== "ended"); // no measure tried here orders look-alikes better than Google Lens does
+  return [...pins, ...pick.sort((a, b) => (b === best) - (a === best) || rank(a) - rank(b) || a.n - b.n)].slice(0, Math.max(4, pins.length));
+}
+/** The owner looked and said "this is the one" about listings or pages of any kind: those give the answer, with whatever a matching picture proved before. A parcel they picked keeps its price, marked as a parcel;
+ *  `packs` = {link: yes/no}, their own word on that, since a second photo often shows what the title leaves out. */
+export function pin(r, urls, packs = {}) {
+  const on = new Set(urls), yes = { sure: true, pin: true, lot: false, other: undefined, recolor: false, alike: false, kin: false }, got = (r.list || []).filter((i) => on.has(i.url)).map((i) => ({ ...i, ...yes, pack: packs[i.url] ?? (!!i.lot || isLot(i.name)), used: i.sold }));
+  for (const m of r.lens || []) if (on.has(m.link) && !got.some((i) => i.url === m.link)) got.push({ id: m.link, src: { Mercari: "mercari", "Yahoo Japan": "yahoo", Rakuma: "rakuma" }[shopOf(m)] || "", site: m.site, name: m.title, url: m.link, thumb: m.thumb, price: isYen(m) ? m.price : 0, sold: m.sold === true, at: m.at, pts: m.pts ?? -1, ...yes, pack: packs[m.link] ?? isLot(m.title), used: m.sold === true });
+  if (!got.length) return r; const proven = r.status === "real" || r.status === "sale", rest = (r.list || []).filter((i) => !on.has(i.url)).map((i) => (proven ? i : { ...i, sure: false, look: false, used: false }));
+  const all = [...got, ...(proven ? rest.filter((i) => i.sure && !i.lot) : [])].filter((i) => i.price > 0), single = all.filter((i) => !i.pack), l = single.length ? single : all, sold = l.filter((i) => i.sold), sale = l.filter((i) => !i.sold), use = sold.length ? sold : sale, p = use.map((i) => i.price), by = (src) => sale.filter((i) => i.src === src).length;
+  const out = { ...r, from: "pin", why: "pin", list: [...got, ...rest], title: got[0].name, sale: null, sold: null, soldN: sold.length, price: null, status: "none", low: null, high: null, q1: undefined, q3: undefined, unsure: false, choose: false, kinds: null, lines: null, rare: null, past: null, parcel: null, recolor: false, unknown: false, pack: !single.length, offers: sale.length, saleSure: sale.length > 0, saleFrom: "photo", saleN: { mercari: by("mercari"), yahoo: by("yahoo"), rakuma: by("rakuma"), look: by(""), name: 0 } };
+  if (!l.length) return out; const cheap = sale.reduce((a, b) => (!a || b.price < a.price ? b : a), null);
+  return { ...out, status: sold.length ? "real" : "sale", sale: cheap, sold: sold.reduce((a, b) => (!a || b.price > a.price ? b : a), null), price: sold.length ? median(sold) : cheap.price, low: Math.min(...p), high: Math.max(...p), last: Math.max(0, ...sold.map((i) => i.at || 0)) };
 }
 /** The owner's own rule (25 Dec 2026). "high" = every past sale of this very item was dear and what is on sale now is dear too, or gone.
  *  "low" = most copies go for little, however many there are. Everything else is "check", with the reason:
@@ -347,12 +360,13 @@ function weigh(r, hot) {
   if (!mine(r)) return { k: "check", by: r?.price ? "name" : "none", maybe: false, lean: "" };
   const lo = r.q1 ?? r.low, hi = r.q3 ?? r.high, same = r.saleFrom !== "name" ? r.sale : null, sold = r.status !== "sale";
   const maybe = Math.max(r.price, hi, same?.price || 0, r.parcel || 0, r.kinds ? Math.max(...Object.values(r.kinds)) : 0, r.choose ? Math.max(...r.lines.map((l) => l.price)) : 0, (r.rare?.price || 0) / 1.5) >= hot, lean = lo >= hot ? "high" : maybe ? "mid" : "low", is = (k, by = "") => ({ k, by, maybe, lean });
+  if (r.pack) return is("check", "pack");
   if (r.kinds) return maybe ? is("check", "kinds") : is("low");
   if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return is("check", "near");
   if (r.choose) return maybe ? is("check", "lines") : is("low");
   if (r.parcel) return is("check", "parcel");
   if (!sold) return r.price >= hot ? is("check", "offer") : r.past && r.offers < 2 ? is("check", "mixed") : is("low");
-  if (r.price >= hot) return r.soldN < 2 ? is("check", "once") : same && same.price < 0.7 * hot ? is("check", "cheaper") : lo < hot ? is("check", "mixed") : is("high");
+  if (r.price >= hot) return r.soldN < 2 && !(r.from === "pin" && !same) ? is("check", "once") : same && same.price < 0.7 * hot ? is("check", "cheaper") : lo < hot ? is("check", "mixed") : is("high");
   return hi >= hot ? is("check", "mixed") : r.soldN < 2 && !(same && same.price < hot) && r.from !== "line" ? is("check", "once") : is("low");
 }
 /** What the two main sites gave, for the note that says why an item looks dear or cheap: per site the listings of this very item, else those sharing its name. */
@@ -372,7 +386,7 @@ const FEWWORD = [["free", /非売品|当選|抽選|配布/], ["event", /会場|�
 export function special(r, hot, told) {
   if (!r || r.unknown || !r.query) return [];
   // the picture was found in a shop, so the name is right, yet nobody was ever seen selling one
-  if (r.status === "none") return r.errs?.length || !r.lens?.some((m) => m.same) ? [] : [{ k: "never" }]; if (!mine(r)) return []; const l = own(r).filter((i) => i.sure || i.pts >= 8), p = l.map((i) => i.price).sort((a, b) => a - b), out = [], k = judge(r, hot).k;
+  if (r.status === "none") return r.errs?.length || !r.lens?.some((m) => m.same) ? [] : [{ k: "never" }]; if (!mine(r)) return []; if (r.from === "pin") return /few|both/.test(told?.side || "") ? [{ k: "story" }] : []; const l = own(r).filter((i) => i.sure || i.pts >= 8), p = l.map((i) => i.price).sort((a, b) => a - b), out = [], k = judge(r, hot).k;
   if (r.errs?.length); else if (l.length === 1) out.push({ k: "only", sold: !!l[0].sold }); else if (l.length > 1 && l.length < 4 && l.every((i) => i.sold)) out.push({ k: "gone", n: l.length });
   if (!r.errs?.length && l.length === 2 && p[1] >= hot && p[1] >= 3 * p[0]) out.push({ k: "split", lo: p[0], hi: p[1] });
   if (k !== "high" && /few|both/.test(told?.side || "")) out.push({ k: "story" });

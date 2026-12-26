@@ -154,7 +154,8 @@ export const lens = {
       // the Android bridge only sends a picture intact when it is a File inside FormData, with no hand-set Content-Type
       const up = await twice(() => { const f = new FormData(); f.append("api_key", apiKey); f.append("image", new File([blob], "item.jpg", { type: "image/jpeg" })); return sa("/image", { method: "POST", body: f }, 30000); });
       const id = up.image_id || up.id; if (!id) throw up.error ? lErr(up.error) : new SiteError(L, "UPLOAD", JSON.stringify(up));
-      const j = await sa("/search.json?" + new URLSearchParams({ engine: "google_lens", hl: "ja", country: "jp", image_id: id, api_key: apiKey }), {}, 60000);
+      // its default page now and then holds only a summary and no pictures at all, and leaves out most prices (26 Dec 2026)
+      const j = await sa("/search.json?" + new URLSearchParams({ engine: "google_lens", type: "visual_matches", hl: "ja", country: "jp", image_id: id, api_key: apiKey }), {}, 60000);
       if (!j.visual_matches && j.error && !/no results|hasn't returned/i.test(j.error)) throw lErr(j.error);
       return (j.visual_matches || []).map((m) => ({ title: m.title || "", link: m.link || "", site: m.source || "", thumb: m.thumbnail || "", price: m.price?.extracted_value || 0, cur: m.price?.currency || "", priceText: m.price?.value || "" }));
     });
