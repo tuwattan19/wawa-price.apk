@@ -306,10 +306,9 @@ export function verdict(items, kw, matches) {
   return out;
 }
 /** Does the answer speak of this very item? The owner (26 Dec 2026): a price, a range, a count or a hint taken from something that only shares the name is useless and misleads.
- *  Yes = a picture that matched (also in another colour, in a set photo or in another shop), a line the owner picked, or a sold listing among the first five that Google Lens put next to the photo. */
+ *  Yes = a picture that matched (also in another colour, in a set photo or in another shop), a line the owner picked. What only Google Lens calls the same thing is not: it is shown as the closest look-alike, for the owner to tick. */
 export function mine(r) {
   if (!r || r.status === "none" || !r.price) return false; if (r.status === "real" || r.status === "sale" || r.from === "line") return true;
-  if (r.from === "look") return !FLAT.test(r.type || "") && r.list.some((i) => i.used && i.sold && (i.lens < 5 || i.pts >= 8));
   return /^(kinds|recolor|group|shop)$/.test(r.why);
 }
 /** The pages whose picture is closest to the item, for the owner's eyes: those that passed the picture check, then the first ones Lens gave; a price that can be read comes before none.
@@ -341,9 +340,7 @@ export function pin(r, urls, packs = {}) {
  *  "low" was dear about once in 9, so it is a hint and never a reason to skip.
  *  hot = the line in yen. maybe = something about it does reach that line, so it is worth a look first. */
 export function judge(r, hot) {
-  let j = leaning(weigh(r, hot), r, hot);
-  if (r.from === "look" && /^(high|low)$/.test(j.k)) j = { ...j, k: j.k === "high" ? "up" : "down", by: "look" }; // only Google Lens calls it the same thing: it leans, the owner's tick settles it
-  return j.k !== "check" && j.k !== "high" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
+  const j = leaning(weigh(r, hot), r, hot); return j.k !== "check" && j.k !== "high" && r.errs?.some((e) => /Mercari|Yahoo/.test(e.site)) ? { ...j, k: "check", by: "lack" } : j;
 }
 /** The owner's rule (25 Dec 2026): two copies of this very item on sale for little, and fewer people asking a dear price, means it can be had cheaply, whatever it once went for. */
 const cheapNow = (r, hot) => { const o = (r.list || []).filter((i) => !i.sold && !i.lot && !i.other && !i.recolor && (i.sure || i.look)), n = o.filter((i) => i.price < 0.7 * hot).length; return n > 1 && o.filter((i) => i.price >= hot).length < n; };
@@ -364,7 +361,7 @@ function weigh(r, hot) {
   const maybe = Math.max(r.price, hi, same?.price || 0, r.parcel || 0, r.kinds ? Math.max(...Object.values(r.kinds)) : 0, r.choose ? Math.max(...r.lines.map((l) => l.price)) : 0, (r.rare?.price || 0) / 1.5) >= hot, lean = lo >= hot ? "high" : maybe ? "mid" : "low", is = (k, by = "") => ({ k, by, maybe, lean });
   if (r.pack) return is("check", "pack");
   if (r.kinds) return maybe ? is("check", "kinds") : is("low");
-  if (!(r.status === "real" || r.status === "sale" || r.from === "look" || r.from === "line")) return is("check", "near");
+  if (!(r.status === "real" || r.status === "sale" || r.from === "line")) return is("check", "near");
   if (r.choose) return maybe ? is("check", "lines") : is("low");
   if (r.parcel) return is("check", "parcel");
   if (!sold) return r.price >= hot ? is("check", "offer") : r.past && r.offers < 2 ? is("check", "mixed") : is("low");
