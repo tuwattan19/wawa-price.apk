@@ -215,13 +215,15 @@ export function verdict(items, kw, matches) {
   // one or two similar listings can be ten times off: lean on the wider group (same series or character) instead
   if (text.filter((i) => i.sold).length < 3) { const wide = near.filter((x) => x.t >= 0.5).map((x) => x.i); if (wide.filter((i) => i.sold).length >= 3) text = wide; }
   const keep = (f, n) => { const t = text.filter(f); if (t.filter((i) => i.sold).length >= n) text = t; };
-  // a badge is never priced by acrylic stands: a similar title must name the kind of goods; for figures sellers often leave it out
-  if (type && type !== "フィギュア") text = text.filter((i) => typeOf(i.name) === type); else if (type) keep((i) => typeOf(i.name) === type, 3);
+  // a badge is never priced by acrylic stands: a similar title must name the kind of goods; for figures sellers often leave it out.
+  // A long product name that never says the kind is known by that name alone, so a title carrying every word of it is enough.
+  const bare = words.length > 3 && !words.some((w) => typeOf(w)), saysAll = (i) => bare && !typeOf(i.name) && textMatch(i.name, words) === 1;
+  if (type && type !== "フィギュア") text = text.filter((i) => typeOf(i.name) === type || saysAll(i)); else if (type) keep((i) => typeOf(i.name) === type, 3);
   keep((i) => !isMixed(i.name), 3);
   // a figure of another product line is another product, however alike the title
   const line = kw?.flat ? null : lineOf(ok[0]?.name) || kw?.line || lineOf(kw?.title), lines = linesOf(near.filter((x) => x.t >= 0.5).map((x) => x.i), [line, ...otherLines(kw, matches)]);
   // listings Lens calls the same thing: for 3D goods the best evidence there is. A word most of them share (the character) must be there.
-  const lens = items.filter((i) => i.lens < 30 && !ok.includes(i) && one(i) && !isMixed(i.name) && !RESERVED.test(i.name) && kind(i) && (!type || typeOf(i.name)) && (!line || !lineOf(i.name) || lineOf(i.name) === line) && textMatch(i.name, words) >= 0.5); let look = lens.filter((i) => !differs(i, type));
+  const lens = items.filter((i) => i.lens < 30 && !ok.includes(i) && one(i) && !isMixed(i.name) && !RESERVED.test(i.name) && kind(i) && (!type || typeOf(i.name) || saysAll(i)) && (!line || !lineOf(i.name) || lineOf(i.name) === line) && textMatch(i.name, words) >= 0.5); let look = lens.filter((i) => !differs(i, type));
   const must = words.filter((w) => look.length > 1 && look.filter((i) => textMatch(i.name, [w])).length >= 0.6 * look.length); if (look.length > 1) look = look.filter((i) => textMatch(i.name, must) === 1);
   if (look.length > 2) { const m = median(look.some((i) => i.sold) ? look.filter((i) => i.sold) : look); look = look.filter((i) => i.price >= 0.3 * m && i.price <= 4 * m); } // an empty box or a parcel among them
   if (line) { const t = text.filter((i) => lineOf(i.name) === line); text = t.filter((i) => i.sold).length > 1 ? t : text.filter((i) => !lineOf(i.name) || lineOf(i.name) === line); }
