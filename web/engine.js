@@ -383,10 +383,12 @@ const RESALE = /mercari|paypayfleamarket|auctions?\.yahoo|shopping\.yahoo|fril\.
 /** Makers, their own shops, publishers, broadcasters and the hobby press. Any other page counts only when a second one says the same. */
 const TRUSTED = /bandai|ensky|toy-people|chiikawa|banpre|tamashii|1kuji|bsp-prize|segaplaza|sega\.|taito|furyu|goodsmile|kotobukiya|alter-web|maxfactory|freeing|aniplex|square-enix|nintendo|pokemon|konami|capcom|bushiroad|takaratomy|san-x|sanrio|kadokawa|shueisha|kodansha|shogakukan|jump|amnibus|benelic|animate|amiami|hobbystock|movic|cospa|medicos|kujisuki|happy-collection-kuji|colorfulpalette|otomate|rejet|fwinc|tbs\.co|toei|toho|ntv\.|mxtv|disney|chara-ani|gee-?store|eeo\.today|stellaworth|gamers|toranoana|melonbooks|biccamera|yodobashi|7net|hmv|tower\.jp|natalie|famitsu|dengeki|impress|prtimes|atpress|inside-games|gamer\.ne|4gamer|gamebiz|animeanime|animatetimes|itmedia|mantan|oricon|corocoro|hobbyjapan|megahobby|ichiban|-anime\.(?:jp|com|net)|-official\./i;
 const OFFICIAL = /公式|オフィシャル|official/i;
+/** A maker's own account on X: its posts count like its site, everybody else's posts do not. */
+const POSTS = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:\w*official\w*|ichibankuji|kujibikido|seganewsnavi|\w*bandai\w*|\w*animate\w*|\w*taito\w*|\w*furyu\w*)\/status/i;
 /** What the words of a page say about how the item was sold: [name, words, +1 = few exist, -1 = made in quantity, 0 = neither]. */
 const TOLD = [
   ["lottery", /抽選(?:販売|受付|応募|受注|\d次)/, 1], ["number", /数量限定|限定\s*[\d,]+\s*(?:個|体|枚|部|点|セット)/, 1],
-  ["order", /受注(?:生産|販売|限定|期間|開始|受付|締切)|限定受注|事前受注/, 1], ["event", /会場限定|イベント限定|来場者|入場者|POP ?UP ?(?:SHOP|STORE|ショップ|ストア)|ポップアップ(?:ショップ|ストア)/i, 1],
+  ["order", /受注(?:生産|販売|限定|期間|開始|受付|締切)|限定受注|事前受注/, 1], ["event", /(?:AGF|AnimeJapan|アニメジャパン|ジャンプフェスタ|ジャンフェス|コミケ|コミックマーケット)[\s_]*(?:20\d\d|\d{2,3})?\s*限定|会場限定|イベント限定|来場者|入場者|POP ?UP ?(?:SHOP|STORE|ショップ|ストア)|ポップアップ(?:ショップ|ストア)/i, 1],
   ["only", /[^\s、。「」『』【】()|]{2,14}(?:店舗|ショップ|ストア|オンライン|センター|ミュージアム|商店|アニメイト|ローソン|セブン)限定|(?:アニメイト|ローソン|セブン-?イレブン|ファミリーマート|リラノワ|ストア|ショップ|オンライン|ミュージアム)(?:店舗)?限定(?!.{0,4}特典)|限定販売/, 1],
   ["anniv", /\d+\s*周年|\d+th\s*anniversary|誕生日(?:記念|を記念)|生誕/i, 0], ["drawn", /描き?[下起お](?:ろし|こし)/, 0], ["collab", /コラボ/, 0],
   ["kuji", /一番くじ|放送記念くじ|オリジナルくじ|くじ(?:引き)?堂|くじ倶楽部|[^\s]くじ/, 0], ["prize", /プライズ|ゲームセンター|クレーンゲーム/, -1], ["gacha", /ガシャポン|カプセルトイ|ガチャ/, -1],
@@ -394,7 +396,7 @@ const TOLD = [
 const GIVEN = /プレゼント|もらえ|付いてく|が付く|付属|特典|配布|ノベルティ/;
 /** Short names fans use, next to the full ones makers write. */
 const ALIAS = [["プロセカ", "プロジェクトセカイ"], ["ディアラバ", "DIABOLIK LOVERS"], ["ツイステ", "ツイステッドワンダーランド"], ["けいおん", "けいおん！"], ["セカライ", "COLORFUL LIVE"], ["あんスタ", "あんさんぶるスターズ"], ["ヒロアカ", "僕のヒーローアカデミア"], ["アイナナ", "アイドリッシュセブン"], ["ウマ娘", "ウマ娘 プリティーダービー"], ["ごちうさ", "ご注文はうさぎですか"], ["まどマギ", "魔法少女まどか☆マギカ"], ["リゼロ", "Re:ゼロから始める異世界生活"], ["転スラ", "転生したらスライムだった件"], ["SAO", "ソードアート・オンライン"], ["FGO", "Fate/Grand Order"], ["ヒプマイ", "ヒプノシスマイク"], ["おそ松", "おそ松さん"], ["文スト", "文豪ストレイドッグス"], ["アークナイツ", "明日方舟"], ["ブルアカ", "ブルーアーカイブ"]].map((l) => l.map((x) => [x, norm(x)]));
-const wide = (t) => { const s = (t || "").normalize("NFKC"), n = norm(s); return s + ALIAS.map(([a, b]) => (n.includes(b[1]) ? " " + a[0] : n.includes(a[1]) ? " " + b[0] : "")).join(""); };
+const wide = (t) => { const s = (t || "").normalize("NFKC").replace(/(?<=[\u3040-\u30ff])[~～〜](?=[\u3040-\u30ff])/g, "ー"), n = norm(s); return s + ALIAS.map(([a, b]) => (n.includes(b[1]) ? " " + a[0] : n.includes(a[1]) ? " " + b[0] : "")).join(""); };
 const host = (u) => { try { return new URL(u).hostname; } catch { return ""; } };
 /** Words of the name that tell one product from another: neither the kind of goods nor a bare number. */
 const telling = (q) => q.split(/\s+/).map((w) => w.replace(/(?<=.{3})(?:限定|特典|コラボ)$/, "")).filter((w) => w.length > 1 && !isVague([w]) && !/^\d{1,3}$|スケール|^(?:グッズ|限定|特典|新品|未開封|希少品|完成品|バンダイ|BANDAI|グッドスマイル(?:カンパニー)?)$/i.test(w));
@@ -405,8 +407,8 @@ export const storyQuery = (r) => `${r.query} 限定 特典 発売日`;
 export const storyless = (r) => !r.query || r.unknown || sayings(r.query) < 3;
 /** pages = [{title, text, link, site, date}] -> {facts: [{k, n: page numbers}], pages: those that are about this item, side: "few" | "many" | "both" | "", year, month, cost}. */
 export function story(r, pages) {
-  const asked = norm(wide(`${r.query} ${r.title || ""}`)), words = telling(r.query), type = r.type, good = (p) => TRUSTED.test(host(p.link)) || OFFICIAL.test(p.site + p.title), facts = [];
-  const mine = pages.filter((p) => !RESALE.test(host(p.link))).map((p) => { const t = wide(`${p.title} ${p.text}`); return { ...p, t, fit: textMatch(t, words), first: textMatch(wide(p.title), words) }; })
+  const asked = norm(wide(`${r.query} ${r.title || ""}`)), words = telling(r.query), type = r.type, good = (p) => POSTS.test(p.link) || TRUSTED.test(host(p.link)) || OFFICIAL.test(p.site + p.title), facts = [];
+  const mine = pages.filter((p) => POSTS.test(p.link) || !RESALE.test(host(p.link))).map((p) => { const t = wide(`${p.title} ${p.text}`); return { ...p, t, fit: textMatch(t, words), first: textMatch(wide(p.title), words) }; })
     .filter((p) => (p.fit >= 0.7 || (good(p) && p.fit >= 0.6 && p.fit * words.length > 2.5)) && (!type || isType(p.t, type))).sort((a, b) => b.fit - a.fit || b.first - a.first);
   // a page about "X Ver." tells of a sister product, unless the name says so too: how that one was limited says nothing here
   const sister = (p) => [...p.t.matchAll(/([^\s\/／「」『』【】()（）・]{2,12}?)\s?ver(?![a-z])/gi)].some((m) => { const v = norm(m[1]); return v.length > 1 && !/^[\d.]+$/.test(v) && !asked.includes(v) && !asked.includes(v.slice(-2)); });

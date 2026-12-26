@@ -8,7 +8,7 @@ const LOT = /まとめ|セット|コンプ|全\s*([2-9]|\d{2,})\s*種|(^|[^\d.])
 const HARD = /専用|確認用|相談|リクエスト|買取|募集|求/;
 
 export const norm = (s) => (s || "").normalize("NFKC").toLowerCase().replace(/[\s☆★♡♥♪・･\-‐–—_.,、。'"“”!?:;~〜～/|()\[\]「」『』【】<>&]+/g, "");
-export const cleanTitle = (t) => (t || "").replace(/<[^>]*>/g, " ").replace(/^(amazon(\.co\.jp)?|yahoo!?オークション)\s*[:：-]\s*/i, "").replace(/【(買取|アダルト|中古|新品|送料無料|特典付)】/g, " ").replace(/(\.\.\.|…)/g, " ").replace(/(?<=[\u3040-\u30ff])[☆★♡♥](?=[\u3040-\u30ff])/g, "")
+export const cleanTitle = (t) => (t || "").replace(/<[^>]*>/g, " ").replace(/^(amazon(\.co\.jp)?|yahoo!?オークション)\s*[:：-]\s*/i, "").replace(/【(買取|アダルト|中古|新品|送料無料|特典付)】/g, " ").replace(/[\u2b50\u2728\u203c\u2757\ufe0f\u{1f300}-\u{1faff}]/gu, " ").replace(/(\.\.\.|…)/g, " ").replace(/(?<=[\u3040-\u30ff])[☆★♡♥](?=[\u3040-\u30ff])/g, "")
   .replace(/(ねんどろいど)\s+(ぷち|プチ)/g, "$1$2").split(/\s*[|｜]\s*|\s+[-–—]\s*|^駿河屋\s*-/).filter((p) => p.trim() && !(SITES.test(p) && p.trim().length < 22)).join(" ").replace(/\s+/g, " ").trim();
 const tokens = (t) => cleanTitle(t).replace(/(?<=[\u3040-\u30ff\u4e00-\u9fff])(?=\d+th|[A-Za-z]{5,})/g, " ").split(SPLIT).map((x) => x.replace(/^[-・.]+|[-・.]+$/g, "")).filter((x) => x.length > 1 && !NOISE.test(x) && !SITES.test(x));
 
