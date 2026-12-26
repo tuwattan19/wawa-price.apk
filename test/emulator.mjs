@@ -22,6 +22,7 @@ const tap = async (re) => { const b = node(re); if (b) sh(`shell input tap ${(b[
 const focus = () => sh("shell dumpsys window").match(/mCurrentFocus=[^\n]*/)?.[0], where = () => p.evaluate(() => document.querySelector(".screen")?.innerText.slice(0, 30).replace(/\n/g, " ") + " hidden=" + document.hidden);
 // a frozen emulator launcher puts its own dialog over the app and swallows every key: close it first
 for (let i = 0; i < 5 && /Not Responding/.test(sh("shell dumpsys window").match(/mCurrentFocus=[^\n]*/)?.[0] || ""); i++) { console.log("closing launcher dialog"); await tap(/text="(Wait|Close app)"/); }
+for (let i = 0; i < 10 && !/pricecheck/.test(focus() || ""); i++) { sh(`shell am start -n ${PKG}/.MainActivity`); await sleep(1500); } // a key goes nowhere while no window has the focus
 console.log("before Back:", focus(), await where()); sh("shell input keyevent 4"); for (let i = 0; i < 30 && !(await p.evaluate(() => !!document.querySelector(".home"))); i++) await sleep(300);
 if (!(await p.evaluate(() => !!document.querySelector(".home")))) { console.log("Back did nothing:", focus(), await where()); await shot("back-fail"); sh("shell input keyevent 4"); await sleep(3000); console.log("second Back:", focus(), await where()); }
 ok("Back leaves settings", await p.evaluate(() => !!document.querySelector(".home")));

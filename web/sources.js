@@ -122,6 +122,17 @@ const F = "Yahoo Flea Market", fGate = gate(4);
 const flea = async (q, st, n) => (json(F, await fGate(() => http(F, `https://paypayfleamarket.yahoo.co.jp/api/v1/search?query=${encodeURIComponent(q)}&results=${n}&sort=ranking&order=ASC&webp=false&itemStatus=${st === "sold" ? "sold" : "open"}`, {}, 20000))).items || [])
   .filter((i) => i.price > 0 && (i.itemStatus === "OPEN") !== (st === "sold")).map((i) => ({ src: "yahoo", id: i.id, name: i.title || "", price: Number(i.price), sold: st === "sold", at: Date.parse(i.endTime) || 0, cond: yCond(i.condition), thumb: (i.thumbnailImageUrl || "").replace("w=600&h=600", "w=300&h=300"), url: `https://paypayfleamarket.yahoo.co.jp/item/${i.id}` }));
 
+// ---------------------------------------------------------------- Rakuma (fril.jp): the plain search page, one per item. Its filters are closed to programs, so sold and unsold come mixed.
+const R = "Rakuma", rGate = gate(2), unHtml = (t) => t.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, k) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'" }[k]));
+export const rakuma = {
+  /** An extra witness: when it is silent the answer stands on Mercari and Yahoo as before, so it never fails a search. */
+  search: (q) => once(`r ${q}`, () => rGate(() => http(R, `https://fril.jp/s?query=${encodeURIComponent(q)}`, { headers: { "accept-language": "ja" } }, 12000)).then(rList)).catch(() => []),
+};
+export const rList = (t) => t.split('<div class="item-box">').slice(1).map((b) => {
+  const at = (re) => unHtml(b.match(re)?.[1] || ""), url = at(/href="(https:\/\/item\.fril\.jp\/\w+)"/);
+  return { src: "rakuma", id: url.split("/").pop(), name: at(/data-rat-item_name="([^"]*)"/), price: Number(at(/data-rat-price="(\d+)"/)), sold: /soldout_ribbon/.test(b), at: 0, cond: 0, thumb: at(/data-original="(https:\/\/img\.fril\.jp\/[^"]+)"/), url };
+}).filter((i) => i.id && i.name && i.price > 0);
+
 // ---------------------------------------------------------------- Google Lens through SerpApi (250 free searches a month)
 const L = "Google Lens", lGate = gate(5), SA = "https://serpapi.com";
 const lErr = (msg) => new SiteError(L, /run out|exceed|limit/i.test(msg) ? "QUOTA" : /api.?key|unauthor/i.test(msg) ? "KEY" : "API", msg);

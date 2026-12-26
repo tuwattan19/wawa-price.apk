@@ -32,3 +32,12 @@ Item detection uses [FastSAM](https://github.com/CASIA-IVA-Lab/FastSAM) (FastSAM
 [Ultralytics](https://github.com/ultralytics/ultralytics), AGPL-3.0), run with
 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT). Because of the model, this project is
 offered under AGPL-3.0: https://www.gnu.org/licenses/agpl-3.0.html
+
+## ตารางของที่เก็บ (Google Sheets ของเจ้าของเอง)
+
+- ชิ้นที่ติ๊ก "เก็บลงตาราง" จะเก็บในมือถือก่อน แล้วส่งเข้าชีตเอง ไม่มีเน็ตก็รอส่งทีหลัง ชิ้นที่น่าจะแพงแอปติ๊กให้ ชิ้นก้ำกึ่งและชิ้นถูกเจ้าของติ๊กเอง
+- โค้ดฝั่งชีตอยู่ที่ `sheet/Code.gs` (วางใน Extensions > Apps Script แล้ว Deploy เป็น Web app: Execute as Me, access Anyone) ลำดับช่อง ความกว้าง และบรรทัดคั่นวันส่งมาจากแอป (`HEAD`, `LOOK` ใน `web/app.js`) จึงปรับได้โดยไม่ต้องแก้ชีต
+- ลิงก์ `/exec` ใช้เหมือนกุญแจ ใส่ในหน้าตั้งค่าของแอปเท่านั้น ห้ามใส่ใน repo
+- ทดสอบ: `node test/sheet.mjs`
+
+ราคามาจาก Mercari, Yahoo และ Rakuma (อ่านหน้าค้นหาธรรมดาของ fril.jp)

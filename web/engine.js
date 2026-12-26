@@ -1,6 +1,6 @@
 // One crop in, one table row out. Picture search says what it is; listing photos are then compared with the crop,
 // so a price is called "real" only when the sold listing shows the same item.
-import { mercari, yahoo, lens, photo, gone, shopPrice } from "./sources.js";
+import { mercari, yahoo, rakuma, lens, photo, gone, shopPrice } from "./sources.js";
 import { norm, keyword, isLot, isDeal, isMixed, median, itemType, typeOf, lineOf, textMatch, kindVote, isVague, isType } from "./match.js";
 
 /** Measured on 16 real items against 1,500 listing photos: unrelated items share at most 5 points; a sister item with the
@@ -72,7 +72,7 @@ export async function lookup(job) {
     const jobs = [pics], find = (p, w) => jobs.push(run(p, w));
     if (kw) {
       const [q1, ...rest] = queries(kw);
-      find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale", 30), 3.2);
+      find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale", 30), 3.2); find(rakuma.search(q1).then((l) => l.filter((i) => textMatch(i.name, kw.words) >= 0.5)), 3); // finding nothing, it shows unrelated goods
       if (itemType(matches.slice(0, 12).map((m) => m.title)) === "フィギュア" || kw.line) otherLines(kw, matches).forEach((l) => find(mercari.search(`${l} ${kw.words.filter((w) => !typeOf(w) && !lineOf(w)).slice(0, 2).join(" ")}`, "sold", 30), 0.5));
       // Lens names two kinds of goods for one picture: look for both, the pictures decide
       const base = kw.words.filter((w) => !typeOf(w))[0]; if (base && kw.kinds?.length > 1) kw.kinds.forEach((k) => { find(mercari.search(`${base} ${k}`, "sold"), 2.8); find(mercari.search(`${base} ${k}`, "sale"), 2.6); find(yahoo.search(`${base} ${k}`, "sale", 30), 2.4); });
@@ -81,6 +81,8 @@ export async function lookup(job) {
       rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold", 25), 2.6 - i * 0.5); });
     }
     await Promise.all(jobs);
+    // many sellers put one piece on two sites: counted once, or a lone copy would look like two
+    { const others = [...pool.values()].filter((i) => i.src !== "rakuma"); for (const [k, i] of pool) if (i.src === "rakuma" && others.some((o) => o.sold === i.sold && norm(o.name) === norm(i.name) && Math.abs(o.price - i.price) <= 0.15 * i.price)) pool.delete(k); }
     // shop pages on Mercari cannot be read one by one, but the search brings the same listing
     matches.slice(0, 20).forEach((m, n) => { const o = pool.get("mercari" + (m.link.match(/mercari\.com\/shops\/product\/(\w+)/)?.[1] || "-")); if (o) o.lens ??= n; });
     step("กำลังเทียบรูป…");
@@ -244,7 +246,7 @@ export function verdict(items, kw, matches) {
   const near2 = [...new Set([...lSold, ...small.filter((i) => textMatch(i.name, words) >= 0.5)])];
   const mark = (l, sure, used) => l.map((i) => ({ ...i, sure, used })), top = max(every.filter((i) => i.sold)), usual = tSold.length > 1 ? median(tSold) : null, by = (src) => sale.filter((i) => i.src === src).length;
   const fair = (l) => { const m = sold.length ? median(sold) : lSold.length ? median(lSold) : median(l), f = l.filter((i) => i.price > 0.25 * m); return min(f.length ? f : l); };
-  const out = { type: ok.length && !ok.some(kind) ? null : type, sale: (sale.length && !(lSale.length && (sold.length || lSold.length) && min(sale).price > 3 * median(sold.length ? sold : lSold)) && fair(sale)) || (lSale.length && fair(lSale)) || min(tSale), saleSure: false, saleFrom: sale.length ? "photo" : lSale.length ? "look" : "name", saleN: { mercari: by("mercari"), yahoo: by("yahoo"), look: lSale.length, name: tSale.filter((i) => !look.includes(i)).length }, kinds: mixed ? kinds : null, lines: null, sold: null, soldN: 0, price: null, status: "none" };
+  const out = { type: ok.length && !ok.some(kind) ? null : type, sale: (sale.length && !(lSale.length && (sold.length || lSold.length) && min(sale).price > 3 * median(sold.length ? sold : lSold)) && fair(sale)) || (lSale.length && fair(lSale)) || min(tSale), saleSure: false, saleFrom: sale.length ? "photo" : lSale.length ? "look" : "name", saleN: { mercari: by("mercari"), yahoo: by("yahoo"), rakuma: by("rakuma"), look: lSale.length, name: tSale.filter((i) => !look.includes(i)).length }, kinds: mixed ? kinds : null, lines: null, sold: null, soldN: 0, price: null, status: "none" };
   out.saleSure = !!out.sale && sale.includes(out.sale); if (!out.saleSure && out.sale && lSale.includes(out.sale)) out.saleFrom = "look";
   // the very picture in another shop, with a price: worth more than a listing that only shares part of the name
   const asked = matches.filter((m) => m.same && alone(m) && isYen(m) && shopPage(m) && kind({ name: m.title }) && !isLot(m.title) && !/mercari|paypayfleamarket|auctions\.yahoo/.test(m.link));
@@ -333,7 +335,7 @@ function weigh(r, hot) {
 /** What the two main sites gave, for the note that says why an item looks dear or cheap: per site the listings of this very item, else those sharing its name. */
 export function seen(r, hot) {
   const all = (r.list || []).filter((i) => !i.lot && !i.other), mine = all.filter((i) => (i.sure || i.look) && !i.recolor), exact = mine.length > 0, l = exact ? mine : all.filter((i) => i.used || !i.sold);
-  return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"]].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => (e.site || "").startsWith(name)) }; }) };
+  return { exact, n: l.length, dear: l.filter((i) => i.price >= hot).length, sites: [["mercari", "Mercari"], ["yahoo", "Yahoo"], ...(l.some((i) => i.src === "rakuma") ? [["rakuma", "Rakuma"]] : [])].map(([src, name]) => { const a = l.filter((i) => i.src === src), sold = a.filter((i) => i.sold).length; return { name, n: a.length, sold, sale: a.length - sold, down: !!r.errs?.some((e) => (e.site || "").startsWith(name)) }; }) };
 }
 /** No matching picture: the likeliest listings of each price level, three dear and three cheap at most, for the owner's eyes to match against the item. */
 export function rivals(r, hot) {

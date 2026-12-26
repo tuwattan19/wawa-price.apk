@@ -14,7 +14,7 @@ v = verdict([it(500, true), it(600, true), it(700, true), it(10000, true)], kw, 
 v = verdict([1399, 3666, 6999].map((p) => it(p, true)).concat(it(350, false, undefined, same), it(450, false, undefined, same)), kw, []); // the same picture on offer beats similar titles (user's badge, 25 Dec 2026)
 assert.deepEqual([v.status, v.price, v.saleN.mercari], ["sale", 350, 2]);
 v = verdict([it(35500, true, undefined, same), it(1055, false, undefined, same), it(1400, false, undefined, same)], kw, []); assert.deepEqual([v.status, v.price], ["sale", 1055]); // "x80" in the photo only
-v = verdict([it(1188, true, undefined, same), it(1055, false), it(1414, false)], kw, []); assert.deepEqual([v.status, v.sale.price, v.saleSure, v.saleN], ["real", 1055, false, { mercari: 0, yahoo: 0, look: 0, name: 2 }]);
+v = verdict([it(1188, true, undefined, same), it(1055, false), it(1414, false)], kw, []); assert.deepEqual([v.status, v.sale.price, v.saleSure, v.saleN], ["real", 1055, false, { mercari: 0, yahoo: 0, rakuma: 0, look: 0, name: 2 }]);
 { const k = { title: "figma ニーア 2B", words: ["ニーア", "2B"] }, n = (p, t) => it(p, true, t), m = ["figma ニーア 2B", "一番くじ ニーア 2B フィギュア", "ニーア 2B 1/4 フィギュア"].map((title) => ({ title, link: "", site: "", price: 0, cur: "", priceText: "" }));
   v = verdict([n(9000, "figma ニーア 2B"), n(10000, "figma ニーア 2B 可動"), n(11000, "figma ニーア 2B 美品"), n(3000, "一番くじ ニーア 2B"), n(3300, "一番くじ ニーア 2B A賞"), n(39000, "ニーア 2B 1/4"), n(38000, "FREEing ニーア 2B")], k, m);
   assert.deepEqual([v.price, v.low, v.high, v.lines.map((l) => [l.line, l.price]), v.choose], [10000, 9000, 11000, [["figma", 10000], ["一番くじ", 3000], ["1/4", 38000]], undefined]); }
@@ -85,3 +85,6 @@ console.log("dear or cheap ok");
   { const f = { query: "S.H.Figuarts タジャドル 仮面ライダーオーズ", type: "フィギュア" }, T = "S.H.Figuarts 仮面ライダーオーズ タジャドル", ok = [P("https://tamashiiweb.com/1", "発売日: 2020年8月8日", T), P("https://hobby.dengeki.com/2", "予約受付中", T)];
     assert.equal(story(f, [...ok, P("https://p-bandai.jp/3", "抽選販売（最終回Ver.）", T)]).side, ""); assert.equal(story(f, [...ok, P("https://p-bandai.jp/4", "受注生産", T)]).side, ""); assert.equal(story(f, [P("https://p-bandai.jp/5", "抽選販売", T)]).side, "few"); assert.equal(story(f, ok).day, "2020-08"); }
   assert.deepEqual([storyless({ query: "銀魂 坂田銀時 缶バッジ" }), storyless(r), storyless({ query: "" })], [true, false, true]); assert(storyQuery(r).startsWith(r.query)); console.log("story ok"); }
+// Rakuma's page: price, name, sold ribbon; a page without items is simply empty
+{ const { rList } = await import("../web/sources.js"), P = (id, sold) => `<div class="item-box"><a href="https://item.fril.jp/${id}" data-rat-item_name="A &amp; B" data-rat-price="700"><img data-original="https://img.fril.jp/img/1/m/2.jpg?3">${sold ? '<div class="item-box__soldout_ribbon">SOLD OUT</div>' : ""}</a></div>`;
+  assert.deepEqual(rList(P("ab1", true) + P("cd2", false)).map((i) => [i.id, i.name, i.price, i.sold, !!i.thumb]), [["ab1", "A & B", 700, true, true], ["cd2", "A & B", 700, false, true]]); assert.deepEqual(rList("<html></html>"), []); console.log("rakuma ok"); }
