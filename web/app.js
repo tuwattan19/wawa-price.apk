@@ -73,17 +73,14 @@ async function searchAll() {
   rows = list.map((b, i) => ({ i, b, jan: janOf(b), state: "รอคิว…", done: false, r: null, thumb: "" })); go("table");
   await Promise.all(rows.map(async (row) => { row.thumb = await dataUrl(await crop(row.b, 240, 0.8)); }));
   draw(); if (rows.some((r) => !r.done)) await lanes(rows, 5, (row) => one(row, me));
-  // makers and news are asked once the item has a name; many items or a nearly spent allowance leave that to a button on the item's page
-  const tales = me === scanId && storyAuto(rows.length) ? Promise.all(rows.map((row) => tell(row, me))) : null;
   // a slow line drops a page now and then: ask once more for what is missing (what did arrive is remembered, and Lens is not asked again)
   for (let k = 0; k < 2 && me === scanId; k++) {
     const miss = rows.filter((r) => (r.keep || r.r?.via === "jan") && r.r?.errs?.length); if (!miss.length || (k && miss.every((r) => r.r.errs.every((e) => silent(e.site))))) break;
     await new Promise((r) => setTimeout(r, k ? 8000 : 1500)); rested(); miss.forEach((r) => { r.done = false; r.again = true; r.state = "ขอข้อมูลที่ยังขาด…"; }); draw(); await lanes(miss, 2, (row) => one(row, me));
   }
-  await tales; if (me !== scanId) return; scanning = false; draw(); save(); refreshQuota();
+  if (me !== scanId) return; scanning = false; draw(); save(); refreshQuota();
 }
-const storyAuto = (n) => n <= 5 && !(quota && quota.left < 30);
-/** What makers, news and official shops say about it: one search of the monthly allowance. */
+/** What makers, news and official shops say about it: one search of the monthly allowance, so only when the owner asks for it. */
 async function tell(row, me) {
   const r = row.r; if (!r || r.status === undefined || (row.story && row.story.no !== "err")) return; if (storyless(r)) { row.story = { no: "wide" }; return draw(); }
   const t = (row.story = { no: "wait" }); draw(); let got; try { got = story(r, await lens.web(storyQuery(r), S.key)); } catch (e) { got = { no: "err", msg: e.message }; }
@@ -131,7 +128,7 @@ const VIEW = {
     <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => ({ b, i })).sort((p, q) => q.b.w * q.b.h - p.b.w * p.b.h).map(({ b, i }) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
     <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ ชิ้นไหนไม่มีกรอบ แตะที่ของได้เลย" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
     <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>
-    <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตาไม่เกิน ${(n || 1) * (storyAuto(n) ? 2 : 1)} จากที่เหลือ ${quota.left}<br>${storyAuto(n) ? "ค้นราคาและประวัติ" : "ค้นราคาอย่างเดียว ประวัติกดค้นทีหลังได้"}</div>` : ""}</div></div>`;
+    <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตาไม่เกิน ${n || 1} จากที่เหลือ ${quota.left}<br>ค้นราคาอย่างเดียว ประวัติเลือกกดทีหลังได้</div>` : ""}</div></div>`;
   },
   table: () => {
     const left = rows.filter((r) => !r.done).length, k = img ? fit(innerWidth - 20, innerHeight * 0.26) : 0, errs = [...new Set(rows.flatMap((r) => (r.r?.errs || []).map((e) => e.message)))];
@@ -297,9 +294,9 @@ function signalsHtml(r, t) {
 const TELL = { lottery: "ต้องลงชื่อจับสลากก่อนถึงซื้อได้", number: "ทำออกมาจำนวนจำกัด", order: "ผลิตตามยอดสั่งจองเท่านั้น", event: "ขายหรือแจกเฉพาะในงาน", only: "ขายเฉพาะบางร้านหรือบางช่องทาง", bonus: "ของแถม แยกซื้อไม่ได้", last: "รางวัลพิเศษของคนที่จับฉลากใบสุดท้าย", anniv: "ทำขึ้นในโอกาสครบรอบหรือวันเกิด", drawn: "ใช้ภาพที่วาดขึ้นใหม่", collab: "สินค้าคอลแลบ", kuji: "ของรางวัลจากการจับฉลาก (Kuji)", prize: "ของรางวัลจากตู้คีบ", gacha: "มาจากตู้กาชาปอง", again: "เคยผลิตซ้ำหรือวางขายอีกรอบ", shops: "วางขายตามร้านทั่วไป", ended: "ปิดการขายไปแล้ว" };
 /** Where the item comes from and whether few were made. Every line links to the page that says so. */
 function storyHtml(row) {
-  const r = row.r, t = row.story, ask = r.query && S.key ? `<button class="icon" data-a="story" style="width:100%">ค้นประวัติ (ใช้โควตา 1)</button>` : "", sellers = (r.about || []).map((k) => FACT[k]), said = sellers.length ? `<p class="said">ผู้ขายเขียนไว้ว่าเป็น: ${sellers.join(", ")} <small>(คำของผู้ขาย ยังไม่ยืนยัน)</small></p>` : "";
+  const r = row.r, t = row.story, ask = r.query && S.key ? `<button class="icon" data-a="story" style="width:100%">ค้นประวัติชิ้นนี้ (ใช้โควตา 1 ครั้ง)</button>` : "", sellers = (r.about || []).map((k) => FACT[k]), said = sellers.length ? `<p class="said">ผู้ขายเขียนไว้ว่าเป็น: ${sellers.join(", ")} <small>(คำของผู้ขาย ยังไม่ยืนยัน)</small></p>` : "";
   const from = (p) => ext(p.link, esc(siteName(p)), "in"), day = t?.day ? `<li>วางขายราว ${new Date(t.day + "-15").toLocaleDateString("th-TH-u-ca-gregory", { month: "short", year: "numeric" })}</li>` : "";
-  const body = !t ? ask : t.no === "wait" ? `<div class="wait">กำลังหาจากเว็บผู้ผลิตและข่าว…</div>` : t.no === "wide" ? `<p>รู้แค่ชื่อกว้างๆ ถ้าค้นจะได้ประวัติของสินค้าอื่น จึงไม่ค้นให้</p>` : t.no === "err" ? `<p>ค้นประวัติไม่สำเร็จ ${esc(t.msg)}</p>${ask}`
+  const body = t?.no === "wide" || (!t && storyless(r)) ? `<p>รู้แค่ชื่อกว้างๆ ถ้าค้นจะได้ประวัติของสินค้าอื่น จึงไม่ค้นให้</p>` : !t ? ask : t.no === "wait" ? `<div class="wait">กำลังหาจากเว็บผู้ผลิตและข่าว…</div>` : t.no === "err" ? `<p>ค้นประวัติไม่สำเร็จ ${esc(t.msg)}</p>${ask}`
     : `${{ few: `<mark class="few">ลิมิเต็ด มีจำนวนจำกัด</mark>`, many: `<mark class="many">ไม่ใช่ของจำนวนจำกัด เท่าที่เจอ</mark>`, both: `<mark class="few">มีส่วนที่จำกัด แต่ก็มีขายทั่วไปด้วย</mark>` }[t.side] || ""}${t.facts.length || day ? `<ul>${t.facts.map((f) => `<li>${f.w > 0 ? `<b>${TELL[f.k]}</b>` : TELL[f.k]} ${from(t.pages[f.n[0]] || t.pages[0])}</li>`).join("")}${day}</ul>` : ""}${!t.pages.length ? `<p>ไม่เจอข้อมูลจากผู้ผลิต ข่าว หรือร้านทางการ ไม่ได้แปลว่าเป็นของธรรมดา</p>` : !t.side ? `<p>เจอหน้าข้อมูลของสินค้านี้ แต่ไม่ได้บอกว่าจำนวนจำกัดหรือไม่ อ่านต่อที่ ${t.pages.slice(0, 2).map(from).join(" ")}</p>` : ""}`;
   return `<h2 id="story">ประวัติสินค้า <small>จากผู้ผลิต ข่าว ร้านทางการ</small></h2><div class="about story">${body}${said}</div>`;
 }
@@ -317,7 +314,7 @@ function itemHtml(row) {
   const lensList = [...r.lens].map((m, n) => ({ m, n })).sort((a, b) => siteRank(a.m) - siteRank(b.m) || a.n - b.n);
   return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ตาราง</button><b>ชิ้นที่ ${row.i + 1}</b></div>
     ${row.done ? specialHtml(sp) + kindHtml(r, sp.length > 0) : ""}<div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r, true) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}</div></div>
-    ${row.done ? signalsHtml(r, row.story) + rivalsHtml(r) + aboutHtml(r) + storyHtml(row) : ""}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
+    ${row.done ? signalsHtml(r, row.story) + storyHtml(row) + rivalsHtml(r) + aboutHtml(r) : ""}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
     ${r.kinds ? `<div class="note ok">ลายเดียวกันมีขายหลายแบบ: ${Object.entries(r.kinds).map(([k, v]) => `${esc(k)} ${yen(v)}`).join(", ")}</div>` : ""}
     ${r.lines && row.done ? `<h2 id="lines">ของในมือคือรุ่นไหน <small>แตะเลือก ราคาจะเปลี่ยนตาม</small></h2><div class="grid lines">${r.lines.map((l) => `<button class="cell${l.line === (r.picked || (r.choose ? "" : r.line)) ? " on" : ""}" data-line="${esc(l.line)}"><span class="ph"><img src="${web(l.thumb)}" loading="lazy" alt=""></span><b>≈${yen(l.price)}</b><small>${esc(LINE(l.line))}</small></button>`).join("")}</div>` : ""}
     ${r.errs.map((e) => `<div class="note">${esc(e.message)}</div>`).join("")}
