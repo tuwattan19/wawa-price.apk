@@ -120,8 +120,15 @@ function tint(a, b, [A, B, tx, C, E, ty]) {
   const at = (p, x, y, r) => { const s = [0, 0, 0]; let n = 0; for (let v = Math.round(y - r); v <= y + r; v++) for (let u = Math.round(x - r); u <= x + r; u++) { if (u < 0 || v < 0 || u >= p.w || v >= p.h) return null; const k = (v * p.w + u) * 4; for (let c = 0; c < 3; c++) s[c] += p.rgb[k + c]; n++; } return s.map((v) => lin(v / n)); };
   const ab = ([R, G, U]) => { const X = f((0.4124 * R + 0.3576 * G + 0.1805 * U) / 0.9505), Y = f(0.2126 * R + 0.7152 * G + 0.0722 * U), Z = f((0.0193 * R + 0.1192 * G + 0.9505 * U) / 1.089); return [500 * (X - Y), 200 * (Y - Z)]; };
   const z = Math.sqrt(Math.abs(A * E - B * C)), P = []; for (let i = 2; i < 14; i++) for (let j = 2; j < 14; j++) { const x = (a.w * (i + 0.5)) / 16, y = (a.h * (j + 0.5)) / 16, p = at(a, x, y, 3), q = at(b, A * x + B * y + tx, C * x + E * y + ty, Math.max(1, 3 * z)); if (p && q) P.push([p, q]); }
-  if (P.length < 40) return null; const g = [0, 1, 2].map((c) => { const r = P.map(([p, q]) => (p[c] + 0.01) / (q[c] + 0.01)).sort((x, y) => x - y); return r[r.length >> 1]; });
-  const D = P.map(([p, q]) => { const u = ab(p), v = ab(q.map((e, c) => e * g[c])); return Math.hypot(u[0] - v[0], u[1] - v[1]); }).sort((x, y) => x - y); return { left: D[D.length >> 1], gain: Math.max(...g) / Math.min(...g), off: Math.abs(Math.log(g[1]) - (Math.log(g[0]) + Math.log(g[2])) / 2) };
+  if (P.length < 40) return null;
+  const fit = (P) => {
+    const g = [0, 1, 2].map((c) => { const r = P.map(([p, q]) => (p[c] + 0.01) / (q[c] + 0.01)).sort((x, y) => x - y); return r[r.length >> 1]; });
+    const D = P.map(([p, q]) => { const u = ab(p), v = ab(q.map((e, c) => e * g[c])); return Math.hypot(u[0] - v[0], u[1] - v[1]); }).sort((x, y) => x - y); return { left: D[D.length >> 1], gain: Math.max(...g) / Math.min(...g), off: Math.abs(Math.log(g[1]) - (Math.log(g[0]) + Math.log(g[2])) / 2) };
+  };
+  // haze (a plastic bag, a dirty lens) adds light everywhere, so even the darkest points are bright: it is taken off the hazier picture first
+  let best = fit(P); const lo = [0, 1].map((k) => [0, 1, 2].map((c) => P.map((x) => x[k][c]).sort((x, y) => x - y)[Math.floor(P.length * 0.03)])), k = Math.min(...lo[0]) > Math.min(...lo[1]) ? 0 : 1;
+  if (Math.min(...lo[k]) - Math.min(...lo[1 - k]) > 0.02) { const w = fit(P.map((x) => { const y = [...x]; y[k] = x[k].map((v, c) => Math.max(0, v - 0.95 * Math.max(0, lo[k][c] - lo[1 - k][c]))); return y; })); if (w.left < best.left || w.gain < best.gain) best = w; }
+  return best;
 }
 
 // ---------- barcode on a box (EAN-13, the kind every Japanese product carries)

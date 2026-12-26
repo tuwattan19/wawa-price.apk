@@ -12,7 +12,7 @@ const maybe = (i) => i.pts >= 8 && i.cover >= 0.37 && !isSame(i);
 const alone = (i) => i.area >= 0.28;
 /** The same drawing printed in another colour. A strong cast alone is the lamp: it runs from yellow to blue, so green lies midway between the
  *  other two (off stays small). 132 photos of the same goods in all sorts of light: 9 taken for another colour, 23 before this was looked at. */
-const otherHue = (c) => !!c.tint && (c.tint.left > 14 || (c.tint.gain > 2.4 && c.tint.off > 0.25));
+const otherHue = (c) => !!c.tint && (c.tint.left > 14 || (c.tint.gain > 2.4 && c.tint.off > Math.max(0.25, 0.22 * Math.log(c.tint.gain))));
 /** Goods with a flat print. When Lens calls two of them alike and the picture check finds nothing in common, they were another drawing 10 times in 12
  *  (the owner's own items); figures and plush look different from every side, so there Lens keeps its say. */
 const FLAT = /色紙|タペストリー|缶バッジ|コースター|アクリル|ポストカード|ブロマイド|クリアファイル|キーホルダー|カード|タオル/;
@@ -352,7 +352,8 @@ const FEWWORD = [["free", /非売品|当選|抽選|配布/], ["event", /会場|�
 /** The owner's rules (26 Dec 2026) for "may be dear, look at it", whatever the price says: [{k, ...figures}], strongest first.
  *  never = its name is known and nobody was ever seen selling one (24 such items in 40 were dear); only = one listing ever found; gone = two or three ever found and none left; split = two found, one dear and one for a third of it or less;
  *  story = makers or news say few were made; word = the name says so. ask = people ask clearly more now than it went for.
- *  The last three are only news when the price looks cheap or unsettled. */
+ *  top = most of that name went for little but one was dear.
+ *  The last four are only news when the price looks cheap or unsettled. */
 export function special(r, hot, told) {
   if (!r || r.unknown || !r.query) return []; if (r.status === "none") return r.errs?.length ? [] : [{ k: "never" }]; const l = own(r), p = l.map((i) => i.price).sort((a, b) => a - b), out = [], k = judge(r, hot).k;
   if (r.errs?.length); else if (l.length === 1) out.push({ k: "only", sold: !!l[0].sold }); else if (l.length > 1 && l.length < 4 && l.every((i) => i.sold)) out.push({ k: "gone", n: l.length });
@@ -360,6 +361,8 @@ export function special(r, hot, told) {
   if (k !== "high" && /few|both/.test(told?.side || "")) out.push({ k: "story" });
   // one seller's "limited" proves little: the agreed name says it, or a third of the listings do
   const names = (l.length ? l : (r.list || []).filter((i) => i.used)).map((i) => i.name), w = /^(down|low|check)$/.test(k) && FEWWORD.find(([, re]) => re.test(r.query) || names.filter((n) => re.test(n)).length >= Math.max(2, names.length / 3)); if (w) out.push({ k: "word", w: w[0] });
+  // most of that name go for little, yet some copy did not, and no picture tells which of them this is. Of 139 such items 51 had one, and 9 of the 13 that were dear were among those 51.
+  if (k === "down" && !out.length) { const m = Math.max(0, ...(r.list || []).filter((i) => i.used && i.sold).map((i) => i.price)); if (m >= hot) out.push({ k: "top", price: m }); }
   // it once went for little, but whoever has one now asks clearly more
   const on = (l.length ? l : (r.list || []).filter((i) => !i.lot && !i.other)).filter((i) => !i.sold), ask = on.length ? part(on, 0.5) : 0; if (k === "down" && ((ask >= 0.5 * hot && ask >= 1.3 * r.price) || on.filter((i) => i.price >= hot).length >= Math.max(1, 0.2 * on.length))) out.push({ k: "ask", price: ask });
   return out;

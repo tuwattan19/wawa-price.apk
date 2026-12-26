@@ -114,7 +114,7 @@ const HEAD = ["รูป", "วันที่", "ของแบบไหน", 
 // how the sheet looks is sent along, so it can change without the owner touching the script; plain on purpose, no colours
 const LOOK = { headFill: "#eeeeee", freeze: 1, rowHeight: 100, width: { "รูป": 110, "วันที่": 90, "ของแบบไหน": 90, "ระดับ": 130, "เก็บเพราะอะไร": 280, "ราคากลาง ¥": 80, "ราคากลาง ฿": 80, "ช่วงราคา ¥": 110, "ขายแล้ว กี่ชิ้น": 80, "ยังขายอยู่ ถูกสุด ¥": 90, "ยังขายอยู่ กี่ชิ้น": 80, "หลักฐาน": 130, "ส่องซ้ำไหม": 90, "ราคาที่ตั้งขายจริง": 110, "ประกาศ 1": 150, "ประกาศ 2": 150, "ประกาศ 3": 150, "สภาพตามประกาศ": 150, "ประวัติ": 160, "ชื่อสินค้า": 260 }, format: { "ราคากลาง ¥": "#,##0", "ราคากลาง ฿": "#,##0", "ยังขายอยู่ ถูกสุด ¥": "#,##0", "ราคาที่ตั้งขายจริง": "#,##0" }, bold: ["ระดับ", "ราคากลาง ¥"], align: { "วันที่": "center", "ระดับ": "center" } };
 const dayId = (t) => "day-" + new Date(t).toLocaleDateString("sv-SE"), band = (t) => ({ id: dayId(t), band: "ส่องวันที่ " + dmy(t), fill: "#dddddd", cells: { "วันที่": "ส่องวันที่ " + dmy(t) } }); // cells: for a sheet still on the first script
-let kept = load("kept"), gone = load("gone"), sending = false, sendErr = "", full = false;
+let kept = load("kept"), gone = load("gone"), sending = false, sendErr = "", full = false, later;
 const idOf = (row) => `${scanT.toString(36)}-${row.i + 1}`;
 const before = (row) => { const r = row.r || {}, who = faces(r); return kept.find((k) => k.scan !== scanT && (alike(k.who, who) || (k.q && k.q === r.query && !storyless(r)))); };
 /** Dear things are ticked by themselves, unless the very same thing is in the table already; the owner's own tap always wins. */
@@ -168,7 +168,7 @@ async function send() {
       await sheet.send(url, { head: HEAD, own: OWN, blank: BLANK, look: LOOK, rows, del });
       gone = gone.filter((g) => !del.includes(g)); part.forEach((k, n) => { const now = kept.find((x) => x.id === k.id); if (!now) gone.push(k.id); else if (JSON.stringify(now.cells) === was[n]) now.sent = true; }); put("kept", kept); put("gone", gone); sendErr = "";
     }
-  } catch (e) { sendErr = e.code === "ACCESS" ? "ชีตไม่ให้แอปเข้า ตอน Deploy ต้องเลือก Who has access เป็น Anyone" : e.code === "SCRIPT" ? `ชีตตอบว่าทำไม่ได้: ${e.detail}` : "ยังส่งไม่ได้ เน็ตอาจไม่มี แอปจะส่งให้เองทีหลัง"; }
+  } catch (e) { sendErr = e.code === "ACCESS" ? "ชีตไม่ให้แอปเข้า ตอน Deploy ต้องเลือก Who has access เป็น Anyone" : e.code === "SCRIPT" ? `ชีตตอบว่าทำไม่ได้: ${e.detail}` : "ยังส่งไม่ได้ เน็ตอาจไม่มี แอปจะส่งให้เองทีหลัง"; if (!e.code || !/ACCESS|SCRIPT/.test(e.code)) { clearTimeout(later); later = setTimeout(send, 60e3); } } // a weak line often never reports itself as gone
   sending = false; if (screen !== "photo") draw();
 }
 const sheetState = () => { const n = kept.filter((k) => !k.sent).length; return !S.sheet ? "ยังไม่ได้ต่อกับ Google Sheets เก็บไว้ในมือถือก่อน" : sendErr ? sendErr : sending ? "กำลังส่งเข้า Google Sheets…" : n ? `รอส่งเข้า Google Sheets ${n} ชิ้น` : "อยู่ใน Google Sheets ครบแล้ว"; };
@@ -212,7 +212,7 @@ const VIEW = {
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>${detecting ? "กำลังหาชิ้นของ…" : `เจอ ${n} ชิ้น`}</b>${leftHtml()}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
     <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => ({ b, i })).sort((p, q) => q.b.w * q.b.h - p.b.w * p.b.h).map(({ b, i }) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
     <div class="foot"><div class="hint">${detecting ? `<span class="wait">รอสักครู่</span>` : sel >= 0 ? "ลากกรอบเพื่อย้าย ลากมุมเพื่อปรับขนาด" : spare.length ? "แตะกรอบเพื่อแก้ ชิ้นไหนไม่มีกรอบ แตะที่ของได้เลย" : "แตะกรอบเพื่อแก้ ลากที่ว่างเพื่อเพิ่มกรอบ"}</div>
-    <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>
+    <div class="row"><button class="icon" data-a="add">+ เพิ่มกรอบ</button><button class="icon" data-a="del" ${sel < 0 ? "disabled style='opacity:.4'" : ""}>ลบกรอบ${sel >= 0 ? " " + (sel + 1) : ""}</button></div>${sel >= 0 && boxes.length > 1 ? `<div class="row"><button class="icon" data-a="solo">เอาแค่กรอบ ${sel + 1} ลบกรอบอื่น</button></div>` : ""}
     <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตาไม่เกิน ${n || 1} จากที่เหลือ ${quota.left}<br>ค้นราคาอย่างเดียว ประวัติเลือกกดทีหลังได้</div>` : ""}</div></div>`;
   },
   table: () => {
@@ -384,7 +384,7 @@ function rivalsHtml(r) {
 const SPECIAL = {
   never: () => ["ไม่เคยเจอลงขาย", "รู้ชื่อแล้ว แต่ไม่เคยเจอใครลงขายใน Mercari และ Yahoo อาจเป็นของหายาก"],
   only: (x) => ["เจอขายแค่ชิ้นเดียว", `เท่าที่ค้นเจอ ชิ้นที่ตรงกันเคยมีลงขายแค่ชิ้นเดียว${x.sold ? " และขายไปแล้ว" : ""} ยังไม่มีราคาอื่นให้เทียบ`], gone: (x) => [`มีแค่ ${x.n} ชิ้น ขายหมดแล้ว`, `เท่าที่ค้นเจอ ชิ้นที่ตรงกันเคยมีลงขายแค่ ${x.n} ชิ้น และขายไปหมดแล้ว`],
-  split: (x) => ["มี 2 ชิ้น ราคาห่างกันมาก", `มีแค่ 2 ชิ้น ชิ้นหนึ่ง ${yen(x.lo)} อีกชิ้น ${yen(x.hi)}`], ask: (x) => ["คนขายตอนนี้ตั้งแพงกว่า", `ราคาที่เคยขายดูถูก แต่คนที่ขายอยู่ตอนนี้ตั้งไว้แพงกว่า ราคากลางราว ${yen(x.price)}`], story: () => ["ประวัติบอกว่าลิมิเต็ด", "ข้อมูลจากผู้ผลิตหรือข่าวบอกว่าเป็นของจำนวนจำกัด ดูช่องประวัติด้านล่าง"],
+  split: (x) => ["มี 2 ชิ้น ราคาห่างกันมาก", `มีแค่ 2 ชิ้น ชิ้นหนึ่ง ${yen(x.lo)} อีกชิ้น ${yen(x.hi)}`], ask: (x) => ["คนขายตอนนี้ตั้งแพงกว่า", `ราคาที่เคยขายดูถูก แต่คนที่ขายอยู่ตอนนี้ตั้งไว้แพงกว่า ราคากลางราว ${yen(x.price)}`], top: (x) => ["ชื่อคล้ายเคยขายได้แพง", `ของชื่อคล้ายกันส่วนใหญ่ขายถูก แต่เคยมีชิ้นที่ขายได้ ${yen(x.price)} ยังไม่รู้ว่าชิ้นนี้เป็นแบบไหน`], story: () => ["ประวัติบอกว่าลิมิเต็ด", "ข้อมูลจากผู้ผลิตหรือข่าวบอกว่าเป็นของจำนวนจำกัด ดูช่องประวัติด้านล่าง"],
   word: (x) => { const t = { free: "ของแจกหรือไม่มีขายทั่วไป", event: "ของขายเฉพาะงาน", limited: "ของลิมิเต็ด", year: "ของครบรอบ" }[x.w]; return [`ชื่อบอกว่าเป็น${t}`, `ในชื่อสินค้ามีคำที่บอกว่าเป็น${t}`]; } };
 const specialHtml = (l, row) => (l.length ? `<div class="special"><b>★ ควรดูเป็นพิเศษ</b><ul>${l.map((x) => `<li>${SPECIAL[x.k](x)[1]}</li>`).join("")}</ul>${row.r.query && S.key && !storyless(row.r) && (!row.story || row.story.no === "err") ? `<p>ถ้าอยากรู้ว่าเป็นของลิมิเต็ดไหม กด "ค้นประวัติชิ้นนี้" ด้านล่างได้</p>` : ""}</div>` : "");
 /** The owner's own four signs side by side; the owner decides, the app only says which way each one points. */
@@ -469,6 +469,7 @@ const DO = {
   kept: () => { note = ""; go("kept"); }, send: () => { sendErr = ""; send(); draw(); }, copy: async () => { note = (await copyTable()) ? `คัดลอก ${kept.length} ชิ้นแล้ว เปิด Google Sheets แตะช่องแรก แล้วกดวาง` : "คัดลอกไม่สำเร็จ ลองอีกครั้ง"; draw(); scrollTo(0, 0); },
   wipe: () => { if (!wipe) { wipe = true; return draw(); } wipe = false; kept = kept.filter((k) => (rows.length && k.scan === scanT) || (S.sheet && !k.sent)); store2(); draw(); },
   add: () => { const s = 0.3 * Math.min(img.width, img.height); boxes.push({ x: (img.width - s) / 2, y: (img.height - s) / 2, w: s, h: s }); sel = boxes.length - 1; note = ""; draw(); },
+  solo: () => { if (sel >= 0) { boxes = [boxes[sel]]; sel = 0; draw(); } },
   del: () => { if (sel >= 0) { boxes.splice(sel, 1); sel = -1; draw(); } },
   save: () => { const v = (id) => root.querySelector(id).value.trim(); if (v("#k")) localStorage.setItem("serpKey", v("#k").replace(/\s/g, "")); if (Number(v("#r")) > 0) localStorage.setItem("rate", v("#r")); if (Number(v("#h")) === HOT) localStorage.removeItem("hot"); else if (Number(v("#h")) > 0) localStorage.setItem("hot", v("#h")); const g = v("#g"); if (g && !sheet.ok(g)) { note = "ลิงก์ Google Sheets ไม่ถูก ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec"; document.activeElement?.blur(); return draw(); } if (g && g !== S.sheet) { localStorage.setItem("sheet", g); kept.forEach((k) => (k.sent = false)); gone = []; sendErr = ""; store2(); } note = ""; quota = null; refreshQuota(); back(); },
   again: () => { const row = rows[open], q = root.querySelector("#q").value.trim(); if (!q) return; document.activeElement?.blur(); row.done = false; row.r = null; row.no = []; row.story = null; row.state = "กำลังหาราคา…"; draw(); one(row, scanId, q).then(save); },
