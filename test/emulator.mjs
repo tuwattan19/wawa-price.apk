@@ -21,6 +21,8 @@ const node = (re) => { for (let i = 0; i < 12; i++) { let x = ""; try { sh("shel
 const tap = async (re) => { const b = node(re); if (b) sh(`shell input tap ${(b[0] + b[2]) >> 1} ${(b[1] + b[3]) >> 1}`); else console.log("not on screen:", String(re), sh("shell cat /sdcard/u.xml").match(/(text|resource-id)="[^"]+"/g)?.join(" ").slice(0, 700)); await sleep(2500); return b; };
 const focus = () => sh("shell dumpsys window").match(/mCurrentFocus=[^\n]*/)?.[0], where = () => p.evaluate(() => document.querySelector(".screen")?.innerText.slice(0, 30).replace(/\n/g, " ") + " hidden=" + document.hidden);
 // a frozen emulator launcher puts its own dialog over the app and swallows every key: close it first
+sh("shell settings put global hide_error_dialogs 1"); // the emulator's own launcher hangs at times, and its dialog takes every key
+{ const x = sh("shell dumpsys activity processes").match(/nexuslauncher[^\n]*/)?.[0]; if (!focus() || /=null/.test(focus())) { console.log("no window has the focus, launcher:", x); sh("shell am force-stop com.google.android.apps.nexuslauncher"); await sleep(2500); } }
 for (let i = 0; i < 5 && /Not Responding/.test(sh("shell dumpsys window").match(/mCurrentFocus=[^\n]*/)?.[0] || ""); i++) { console.log("closing launcher dialog"); await tap(/text="(Wait|Close app)"/); }
 for (let i = 0; i < 10 && !/pricecheck/.test(focus() || ""); i++) { sh(`shell am start -n ${PKG}/.MainActivity`); await sleep(1500); } // a key goes nowhere while no window has the focus
 console.log("before Back:", focus(), await where()); sh("shell input keyevent 4"); for (let i = 0; i < 30 && !(await p.evaluate(() => !!document.querySelector(".home"))); i++) await sleep(300);
