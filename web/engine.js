@@ -69,7 +69,7 @@ export async function lookup(job) {
       kw = keyword(matches);
     }
     step("กำลังหาราคา…");
-    const jobs = [pics], find = (p, w) => jobs.push(run(p, w));
+    const fresh = [], jobs = [pics]; let narrow = null; const find = (p, w) => jobs.push(run(p, w));
     if (kw) {
       const [q1, ...rest] = queries(kw);
       find(mercari.search(q1, "sold"), 4); find(mercari.search(q1, "sale"), 3.5); find(yahoo.search(q1, "sold"), 4); find(yahoo.search(q1, "sale", 30), 3.2); find(rakuma.search(q1).then((l) => l.filter((i) => textMatch(i.name, kw.words) >= 0.5)), 3); // finding nothing, it shows unrelated goods
@@ -78,16 +78,25 @@ export async function lookup(job) {
       const base = kw.words.filter((w) => !typeOf(w))[0]; if (base && kw.kinds?.length > 1) kw.kinds.forEach((k) => { find(mercari.search(`${base} ${k}`, "sold"), 2.8); find(mercari.search(`${base} ${k}`, "sale"), 2.6); find(yahoo.search(`${base} ${k}`, "sale", 30), 2.4); });
       // the name used by shops showing this very picture
       matches.filter((m) => m.same).slice(0, 2).map((m) => keyword([m], 4)?.query).filter((q) => q && ![q1, ...rest].includes(q)).forEach((q) => { find(mercari.search(q, "sold", 30), 3.6); find(mercari.search(q, "sale", 30), 3.4); });
+      // a series or product name only the best hits carry ("ベーカリー"): too few titles say it to enter the keyword, but this very item may be listed under it. The pictures decide.
+      const known = norm(kw.words.join("")), kind = kindVote(matches), isNew = (w) => norm(w).length > 3 && !typeOf(w) && /[\u3040-\u30ff\u4e00-\u9fff]/.test(w) && !known.includes(norm(w));
+      const named = matches.slice(0, 4).filter((m) => !isLot(m.title) && (!kind || typeOf(m.title) === kind)).map((m) => keyword([m], 4)).filter((k) => k && k.words.some(isNew)); named.forEach((k) => fresh.push(...k.words.filter(isNew)));
+      const who = named.length && kw.words.find((w) => !typeOf(w) && !norm(named[0].query).includes(norm(w))); // Lens cuts titles before the character's name
+      if (who && !kw.words.some((w) => w !== who && /[A-Za-z0-9]/.test(w) && !typeOf(w)) && matches.slice(0, 2).some((m) => norm(m.title).includes(norm(fresh[0])))) narrow = { who, name: fresh[0], kind };
+      [...new Set([who && `${who} ${fresh[0]}`, ...named.map((k) => k.query)])].filter((q) => q && ![q1, ...rest].includes(q)).slice(0, 2).forEach((q) => { find(mercari.search(q, "sold", 60), 3.3); find(mercari.search(q, "sale", 40), 3.1); });
       rest.forEach((q, i) => { find(mercari.search(q, "sold"), 3 - i * 0.5); if (i < 2) find(mercari.search(q, "sale", 40), 2.4 - i * 0.5); if (i < 2) find(yahoo.search(q, "sold", 25), 2.6 - i * 0.5); });
     }
     await Promise.all(jobs);
+    // the shops do list this character under that series name: price those, not every other thing of the character. A keyword with a model, prize or series in Latin letters or digits ("A賞", "FunnyFace") is precise already and stays
+    if (narrow) { const l = [...pool.values()].filter((i) => !isLot(i.name) && textMatch(i.name, [narrow.who, narrow.name]) === 1 && (!narrow.kind || typeOf(i.name) === narrow.kind)), type = kw.words.find(typeOf), top = kw.words.find((w) => w !== narrow.who && !typeOf(w));
+      if (l.length > 2 && l.some((i) => i.sold)) kw = { ...kw, words: [narrow.who, narrow.name, type].filter(Boolean), query: [top, narrow.name, narrow.who, type].filter(Boolean).join(" ") }; }
     // many sellers put one piece on two sites: counted once, or a lone copy would look like two
     { const others = [...pool.values()].filter((i) => i.src !== "rakuma"); for (const [k, i] of pool) if (i.src === "rakuma" && others.some((o) => o.sold === i.sold && norm(o.name) === norm(i.name) && Math.abs(o.price - i.price) <= 0.15 * i.price)) pool.delete(k); }
     // shop pages on Mercari cannot be read one by one, but the search brings the same listing
     matches.slice(0, 20).forEach((m, n) => { const o = pool.get("mercari" + (m.link.match(/mercari\.com\/shops\/product\/(\w+)/)?.[1] || "-")); if (o) o.lens ??= n; });
     step("กำลังเทียบรูป…");
     const words = kw?.words || [];
-    const ranked = [...pool.values()].filter((i) => i.thumb && !i.jan).map((i) => ({ i, r: i.w + 3 * rare(i.name, words) - (isLot(i.name) ? 0.8 : 0) })).sort((a, b) => b.r - a.r);
+    const ranked = [...pool.values()].filter((i) => i.thumb && !i.jan).map((i) => ({ i, r: i.w + 3 * rare(i.name, words) + (fresh.some((w) => norm(i.name).includes(norm(w))) ? 0.8 : 0) - (isLot(i.name) ? 0.8 : 0) })).sort((a, b) => b.r - a.r);
     const all = [...ranked.filter((x) => x.i.sold).slice(0, job.deep ? 64 : 42), ...ranked.filter((x) => !x.i.sold).slice(0, job.deep ? 44 : 30)].sort((a, b) => b.r - a.r);
     const done = () => ({ ...verdict([...pool.values()], kw, matches), query: kw?.query || "", lens: bar ? [] : matches, errs, via });
     if (job.onPart) job.onPart(done());

@@ -79,7 +79,13 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
     // a flat base with a figure standing on it is one thing
     for (const b of [...keep]) { const f = keep.find((k) => k !== b && shape(b) > 2.2 && b[3] - b[1] < 0.5 * (k[3] - k[1]) && Math.min(k[2], b[2]) - Math.max(k[0], b[0]) > 0.7 * (k[2] - k[0]) && k[3] > b[1] && k[3] < b[3] + 0.02 && k[1] < b[1]); if (f) keep = [...keep.filter((k) => k !== b && k !== f), [Math.min(b[0], f[0]), f[1], Math.max(b[2], f[2]), Math.max(b[3], f[3]), f[4]]]; }
   }
-  const spare = top.filter((b) => !keep.some((k) => iou(b, k) > 0.5));
+  // clear acrylic lets what is behind it show, so it is seen weakly and lost to the things around it: one more of three alike standing free belongs to the row, and a weak box across them is the scene
+  const free = (b, n) => keep.every((k) => k === b || inter(b, k) < n * Math.min(ar(b), ar(k)));
+  if (keep.length > 1) {
+    const like = (b) => keep.filter((k) => k[4] >= 0.6 && ar(k) > 0.6 * ar(b) && ar(k) < 1.7 * ar(b) && Math.abs(Math.log(shape(k) / shape(b))) < 0.25).length;
+    for (const b of outer(fit.filter((b) => b[4] >= 0.4 && b[4] < 0.7 && !edges(b) && !cards.some((k) => k[4] >= 0.7 && inter(b, k) > 0.1 * ar(k))))) if (!keep.includes(b) && like(b) > 2 && free(b, 0.15)) keep = [...keep, b];
+  }
+  const spare = [...top, ...outer(L.filter((b) => !top.includes(b) && b[4] >= 0.4 && ar(b) >= min && free(b, 0.3)))].filter((b) => !keep.some((k) => iou(b, k) > 0.5) && !(b[4] < 0.5 && keep.filter((k) => inter(b, k) > 0.3 * ar(k)).length > 1));
   // the name card reaching in from one side is cut off
   const trim = (b) => { b = [...b]; for (const k of cards) if (inter(b, k) > 0) { const w = b[2] - b[0], h = b[3] - b[1], c = [[1, 1, b[3] - k[1], h], [1, -1, k[3] - b[1], h], [0, 1, b[2] - k[0], w], [0, -1, k[2] - b[0], w]].sort((p, q) => p[2] / p[3] - q[2] / q[3])[0]; if (c[2] < 0.25 * c[3]) { if (c[1] > 0) b[2 + c[0]] = k[c[0]]; else b[c[0]] = k[2 + c[0]]; } } return b; };
   const pad = (l) => l.map((b) => { const p = 0.02 * Math.max(b[2] - b[0], b[3] - b[1]); return [Math.max(0, b[0] - p), Math.max(0, b[1] - p), Math.min(1, b[2] + p), Math.min(1, b[3] + p), b[4]]; }).map(trim), out = pad(keep);

@@ -45,7 +45,7 @@ td { border-top:1px solid var(--line); padding:10px 5px; vertical-align:top; }
 tr.item { cursor:pointer; } tr.item:active { background:#f1ede3; }
 tr.hot td { background:var(--gold); } tr.hot td:first-child { box-shadow:inset 6px 0 0 var(--goldline); }
 td .pic { position:relative; width:76px; height:76px; border-radius:10px; border:4px solid var(--c); overflow:hidden; background:#eee; }
-.pic img { width:100%; height:100%; object-fit:cover; display:block; } .pic i { position:absolute; left:0; top:0; background:var(--c); color:#fff; font-style:normal; font-weight:800; min-width:24px; text-align:center; border-radius:0 0 8px 0; line-height:24px; font-size:16px; }
+.pic img { width:100%; height:100%; object-fit:cover; object-position:50% 12%; display:block; } .pic i { position:absolute; left:0; top:0; background:var(--c); color:#fff; font-style:normal; font-weight:800; min-width:24px; text-align:center; border-radius:0 0 8px 0; line-height:24px; font-size:16px; }
 .name { font-size:15px; line-height:1.32; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 .yen { font-weight:800; font-size:23px; line-height:1.15; white-space:nowrap; } .sale .yen { font-size:19px; font-weight:700; }
 .thb { font-size:16px; color:var(--mute); white-space:nowrap; } .tag { font-size:14px; font-weight:700; line-height:1.25; }
