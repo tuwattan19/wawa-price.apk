@@ -42,3 +42,5 @@ offered under AGPL-3.0: https://www.gnu.org/licenses/agpl-3.0.html
 - ทดสอบ: `node test/sheet.mjs`
 
 ราคามาจาก Mercari, Yahoo และ Rakuma (อ่านหน้าค้นหาธรรมดาของ fril.jp)
+
+ปุ่ม "เอาแค่กรอบนี้" ลบกรอบอื่นทั้งหมดในครั้งเดียว ใช้เมื่อแอปตีกรอบมือหรือของข้างหลังมาด้วย
