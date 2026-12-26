@@ -147,11 +147,11 @@ const THING = { 色紙: "กระดาษแข็งลายภาพ", タ�
 const MADE = [[/超像可動/, "ฟิกเกอร์จุดขยับ", "Super Action Statue", "Medicos"], [/s\.?\s?h\.?\s?figuarts|フィギュアーツ|真骨彫/i, "ฟิกเกอร์จุดขยับ", "S.H.Figuarts", "Bandai"], [/figma/i, "ฟิกเกอร์จุดขยับ", "figma", "Max Factory"], [/mafex/i, "ฟิกเกอร์จุดขยับ", "MAFEX", "Medicom Toy"], [/リボルテック|revoltech/i, "ฟิกเกอร์จุดขยับ", "Revoltech", "Kaiyodo"], [/robot魂|ロボット魂/i, "หุ่นจุดขยับ", "Robot Spirits", "Bandai"], [/metal\s?build/i, "หุ่นจุดขยับ", "Metal Build", "Bandai"], [/play\s?arts|プレイアーツ/i, "ฟิกเกอร์จุดขยับ", "Play Arts", "Square Enix"], [/超合金/, "หุ่นโลหะ", "Chogokin", ""],
   [/moderoid/i, "โมเดลต้องประกอบเอง", "MODEROID", "Good Smile"], [/ガンプラ/, "โมเดลต้องประกอบเอง", "Gunpla", "Bandai"], [/ガレージキット/, "โมเดลต้องประกอบเอง", "Garage Kit", ""], [/プラモ/, "โมเดลต้องประกอบเอง", "", ""], [/ねんどろ|nendoroid/i, "ฟิกเกอร์ตัวเล็กหัวโต", "Nendoroid", "Good Smile"], [/pop\s?up\s?parade/i, "ฟิกเกอร์ตั้งโชว์", "Pop Up Parade", "Good Smile"], [/p\.o\.p|portrait\.?\s?of/i, "ฟิกเกอร์ตั้งโชว์", "P.O.P", "MegaHouse"], [/ワンコイングランデ/, "ฟิกเกอร์ขนาดเล็ก", "One Coin Grande", "Kotobukiya"],
   [/luminasta|ルミナスタ/i, "ฟิกเกอร์จากตู้คีบ", "Luminasta", "Sega"], [/grandista|グランディスタ/i, "ฟิกเกอร์จากตู้คีบ", "Grandista", "Banpresto"], [/q\s?posket/i, "ฟิกเกอร์จากตู้คีบ", "Q posket", "Banpresto"], [/espresto/i, "ฟิกเกอร์จากตู้คีบ", "Espresto", "Banpresto"], [/bicute/i, "ฟิกเกอร์จากตู้คีบ", "BiCute", "FuRyu"], [/ぬーどるストッパー/, "ฟิกเกอร์จากตู้คีบ", "Noodle Stopper", "FuRyu"], [/coreful/i, "ฟิกเกอร์จากตู้คีบ", "Coreful", "Taito"], [/ワールドコレクタブル|ワーコレ/, "ฟิกเกอร์ขนาดเล็ก", "World Collectable", "Banpresto"]];
-/** The kind of goods and its line. While no listing matched, the kind that similar names suggest is only a hint, and no line is named. */
+/** The kind of goods and its line. While no listing matched, similar names prove nothing: they once made a coaster a badge. */
 function thingOf(r) {
   const own = mine(r), n = `${r.title || ""} ${r.from === "pin" ? "" : r.query || ""}`.normalize("NFKC"), kind = (r.from !== "pin" && THING[r.type]) || THING[typeOf(n)], fig = !kind || kind === "ฟิกเกอร์", m = own && fig && MADE.find(([re]) => re.test(n));
   if (m) return [m[1], m[2] && `${m[2]}${m[3] ? ` (${m[3]})` : ""}`].filter(Boolean).join(" "); const t = own && fig && /可動/.test(n) ? "ฟิกเกอร์จุดขยับ" : kind === "ฟิกเกอร์" && own && /くじ/.test(n) ? "ฟิกเกอร์จากจับฉลาก Kuji" : kind;
-  return !t ? "ไม่แน่ใจ" : own ? t : `อาจเป็น${t} ยังไม่ยืนยัน`;
+  return own && t ? t : "ไม่แน่ใจ";
 }
 const plain = (s) => String(s ?? "").replace(/[\t\r]+/g, " ").replace(/^(?=[=+\-@])/, "'"); // a listing title must never run as a formula
 function cellsOf(row) {
