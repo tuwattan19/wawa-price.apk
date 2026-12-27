@@ -222,5 +222,9 @@ const G = "Google Sheets", tell = (t) => { let j; try { j = JSON.parse(t); } cat
 export const sheet = {
   ok: (url) => /^https:\/\/script\.google\.com\/(a\/)?macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/.test(url),
   ping: async (url) => tell(await http(G, url, {}, 25000)),
+  /** Script 3 and later: the name of the sheet and the fingerprints from line `from` on. Older scripts answer as to a ping. */
+  read: async (url, from) => tell(await http(G, `${url}?from=${from}`, {}, 40000)),
+  /** What was found for one thing, or nothing when its line is gone from the table. */
+  one: async (url, id) => tell(await http(G, `${url}?id=${encodeURIComponent(id)}`, {}, 9000)).one,
   send: async (url, data) => tell(await http(G, url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(data) }, 40000)),
 };

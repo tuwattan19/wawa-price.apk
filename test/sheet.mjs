@@ -1,10 +1,18 @@
 // The Google Sheet script against a stand-in sheet: append, update in place, delete, never touch what the owner typed.
 import assert from "node:assert/strict"; import { fake } from "./fakesheet.mjs";
 const { g, look, post: raw, get } = fake(), post = (d) => JSON.parse(raw(JSON.stringify(d))), head = ["รูป", "ชื่อ", "ราคา", "ราคาขายจริง", "รหัส"], own = ["ราคาขายจริง"], R = (id, n, p) => ({ id, pic: "p", cells: { ชื่อ: n, ราคา: p } });
-assert.deepEqual(post({ head, own, look: { width: { รูป: 110 }, freeze: 1, format: { ราคา: "#,##0" } }, rows: [R("a", "A", 1), R("b", "B", 2), R("c", "C", 3)] }), { ok: true, n: 3, ver: 2, notes: [] }); assert.deepEqual([g[1][0], g[1][1], g[1][4], g.length], ["IMGp", "A", "a", 4]); assert.deepEqual([look.width[1], look.hidden], [110, [5]]);
+assert.deepEqual(post({ head, own, look: { width: { รูป: 110 }, freeze: 1, format: { ราคา: "#,##0" } }, rows: [R("a", "A", 1), R("b", "B", 2), R("c", "C", 3)] }), { ok: true, n: 3, ver: 3, notes: [] }); assert.deepEqual([g[1][0], g[1][1], g[1][4], g.length], ["IMGp", "A", "a", 4]); assert.deepEqual([look.width[1], look.hidden], [110, [5]]);
 g[0][5] = "ของฉัน"; g[1][5] = "x"; g[2][3] = 99; post({ head, own, rows: [R("b", "B2", 5)] }); assert.deepEqual([g[2][1], g[2][2], g[2][3], g.length], ["B2", 5, 99, 4]);
 post({ head, own, del: ["a", "b", "c", "zz"] }); assert.deepEqual(g.slice(1).map((r) => r[4]), ["a", "b"]); // both hold something the owner typed
 assert.equal(post({ head, own, rows: [{ id: "day-1", band: "ส่องวันที่ 1" }, R("d", "D", 7)] }).n, 4); assert.deepEqual([g[3][0], g[3][4], g[4][4], look.fill["4,1"]], ["ส่องวันที่ 1", "day-1", "d", "#e0b02c"]); post({ head, own, rows: [{ id: "day-1", band: "ส่องวันที่ 1" }] }); assert.equal(g.length, 5);
 assert.equal(post({ head: [...head, "ใหม่"], own, rows: [{ id: "e", cells: { ใหม่: 7 } }] }).n, 5); assert.equal(g[0][6], "ใหม่"); 
 { const s = fake(), p = (d) => JSON.parse(s.post(JSON.stringify({ head, own, blank: { ราคาขายจริง: "ยังไม่ตั้งราคา" }, ...d }))); p({ rows: [R("a", "A", 1), R("b", "B", 2)] }); assert.equal(s.g[1][3], "ยังไม่ตั้งราคา"); s.g[1][3] = 250; p({ rows: [R("a", "A2", 1)] }); assert.deepEqual([s.g[1][1], s.g[1][3]], ["A2", 250]); p({ del: ["a", "b"] }); assert.deepEqual(s.g.slice(1).map((r) => r[4]), ["a"]); }
-assert.equal(post(null).ok, false); assert.equal(JSON.parse(get()).ver, 2); console.log("sheet ok");
+assert.equal(post(null).ok, false); assert.equal(JSON.parse(get()).ver, 3);
+// reading back: fingerprints from a line on, one thing in full, nothing for a line that is gone
+{ const s = fake(), p = (d) => JSON.parse(s.post(JSON.stringify(d))), q = (x) => JSON.parse(s.get(x)), D = (id, n = 1) => ({ id, sig: "s" + id + n, pic: "p" + id, data: "d" + n }), own2 = "ราคาที่ตั้งขายจริง", H = ["ชื่อ", own2, "รหัส"]; assert.equal(q({}).name, "ตารางทดสอบ"); assert.deepEqual(q({ from: "0" }).rows, []);
+  p({ head: H, rows: ["a", "b", "c"].map((id) => ({ id, cells: { ชื่อ: id } })) }); p({ store: [D("a"), D("b"), D("c"), D("nobody")] }); assert.deepEqual([q({ from: "0" }).total, q({ from: "1" }).rows, s.g.length], [3, [["b", "sb1"], ["c", "sc1"]], 4]);
+  s.g[2][1] = 350; assert.deepEqual(q({ id: "b" }).one, { id: "b", pic: "pb", data: "d1", own: 350 }); p({ store: [D("b", 2)] }); assert.deepEqual([q({ id: "b" }).one.data, q({ from: "3" }).total], ["d2", 3]);
+  p({ head: H, own: [own2], del: ["a"] }); assert.deepEqual([q({ id: "a" }).one, q({ from: "0" }).rows[0], q({ from: "0" }).total], [null, ["-", ""], 3]); s.g.splice(2, 1); assert.equal(q({ id: "c" }).one, null); assert.equal(q({ id: "zz" }).one, null);
+  // decades of use: 60,000 lines
+  const t = s.tabs["ข้อมูลแอป"].g; for (let i = 0; i < 60000; i++) { s.g.push(["x", "", "n" + i]); t.push(["n" + i, "s", "p", "d"]); } const t0 = performance.now(); assert.equal(q({ id: "n59999" }).one.id, "n59999"); assert.equal(q({ from: "59000" }).rows.length, 800); p({ store: [D("n59998", 9), D("n5", 9)] }); assert.equal(q({ id: "n5" }).one.data, "d9"); assert.ok(performance.now() - t0 < 5000); }
+console.log("sheet ok");

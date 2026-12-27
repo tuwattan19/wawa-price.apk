@@ -91,7 +91,11 @@ export function compare(a, b) {
     for (let j = 0; j < b.n; j++) { const q = j * DESC; let s = 0; for (let k = 0; k < DESC; k += 4) s += a.d[o + k] * b.d[q + k] + a.d[o + k + 1] * b.d[q + k + 1] + a.d[o + k + 2] * b.d[q + k + 2] + a.d[o + k + 3] * b.d[q + k + 3]; if (s > b1) { b2 = b1; b1 = s; j1 = j; } else if (s > b2) b2 = s; }
     if (2 - 2 * b1 < 0.64 * (2 - 2 * b2)) m.push([a.xy[2 * i], a.xy[2 * i + 1], b.xy[2 * j1], b.xy[2 * j1 + 1]]);
   }
-  if (m.length < 5) return none;
+  return settle(m, a, b);
+}
+/** Which of these matches [x, y, x', y'] agree on one placing of picture a in picture b. */
+function settle(m, a, b) {
+  const none = { n: 0, mid: 0, cover: 0, area: 0 }; if (m.length < 5) return none;
   // every pair of matches proposes a shift + turn + zoom; the few most points agree with are kept. [a, b, tx, c, d, ty]: x' = a x + b y + tx, y' = c x + d y + ty
   let r = 7; const N = m.length, tries = Math.min(1500, N * (N - 1) / 2), tops = [];
   const agree = ([a1, b1, tx, c1, d1, ty], tol) => { const seen = new Set(), pts = []; for (const e of m) if ((a1 * e[0] + b1 * e[1] + tx - e[2]) ** 2 + (c1 * e[0] + d1 * e[1] + ty - e[3]) ** 2 < tol) { const k = (Math.round(e[0]) << 12) | Math.round(e[1]); if (!seen.has(k)) { seen.add(k); pts.push(e); } } return pts; };
@@ -109,7 +113,8 @@ export function compare(a, b) {
   // 4 x 4 grid over the crop: cells with agreeing points / cells that have any points
   const cell = (x, y) => Math.min(3, Math.floor((x / a.w) * 4)) * 4 + Math.min(3, Math.floor((y / a.h) * 4)), any = new Map(); for (let i = 0; i < a.n; i++) { const c = cell(a.xy[2 * i], a.xy[2 * i + 1]); any.set(c, (any.get(c) || 0) + 1); }
   const hit = new Set(bs.map((e) => cell(e[0], e[1]))), full = [...any].filter(([c, k]) => k >= 3 && !a.burnt?.has(c)).length || 1;
-  return { n: best, cover: Math.min(1, hit.size / full), area: Math.min(1, (turn * a.w * a.h * Math.sqrt(Math.max(a.w / a.h, a.h / a.w))) / (b.w * b.h)), tint: a.rgb && b.rgb && best >= 8 ? tint(a, b, bt) : null };
+  const mid = [5, 6, 9, 10].filter((c) => any.get(c) >= 3 && !a.burnt?.has(c));
+  return { n: best, M: bt, mid: mid.length ? mid.filter((c) => hit.has(c)).length / mid.length : 0, cover: Math.min(1, hit.size / full), area: Math.min(1, (turn * a.w * a.h * Math.sqrt(Math.max(a.w / a.h, a.h / a.w))) / (b.w * b.h)), tint: a.rgb && b.rgb && best >= 8 ? tint(a, b, bt) : null };
 }
 /** Are the colours of the two pictures different where they show the same drawing? A lamp or a phone camera multiplies red, green and blue by
  *  one factor each over the whole picture, so the best three factors are taken out first; what stays is a difference in the print itself.
@@ -130,6 +135,39 @@ function tint(a, b, [A, B, tx, C, E, ty]) {
   if (Math.min(...lo[k]) - Math.min(...lo[1 - k]) > 0.02) { const w = fit(P.map((x) => { const y = [...x]; y[k] = x[k].map((v, c) => Math.max(0, v - 0.95 * Math.max(0, lo[k][c] - lo[1 - k][c]))); return y; })); if (w.left < best.left || w.gain < best.gain) best = w; }
   return best;
 }
+
+// ---------- a short fingerprint of a picture, so that a table of many thousand things can be looked through on the phone
+/** 4 bytes about the picture, then for each of its strongest points 16 bytes for the surroundings (one bit for each of the 128 numbers: above the middle one or not), then 4 bytes for its place. */
+export function sign(f, max = 110) {
+  const n = Math.min(max, f.n), m = Math.max(f.w, f.h), o = new Uint8Array(4 + n * 20); o[0] = Math.round((255 * f.w) / m); o[1] = Math.round((255 * f.h) / m); for (const c of f.burnt) o[2 + (c >> 3)] |= 1 << (c & 7);
+  for (let i = 0; i < n; i++) {
+    const d = f.d.subarray(i * DESC, (i + 1) * DESC), mid = Float32Array.from(d).sort()[DESC >> 1], q = 4 + i * 16, z = 4 + n * 16 + i * 4, x = Math.round((65535 * f.xy[2 * i]) / f.w), y = Math.round((65535 * f.xy[2 * i + 1]) / f.h);
+    for (let k = 0; k < DESC; k++) if (d[k] > mid) o[q + (k >> 3)] |= 1 << (k & 7); o[z] = x >> 8; o[z + 1] = x & 255; o[z + 2] = y >> 8; o[z + 3] = y & 255;
+  }
+  return o;
+}
+/** A fingerprint ready for comparing, as if the picture were `side` pixels long. */
+export function unsign(o, side = 420) {
+  if (o.byteOffset % 4) o = Uint8Array.from(o); const n = Math.floor((o.length - 4) / 20), m = Math.max(o[0], o[1]) || 1, w = (side * o[0]) / m, h = (side * o[1]) / m;
+  return { w, h, n, bits: new Uint32Array(o.buffer, o.byteOffset + 4, n * 4), get burnt() { const b = new Set(); for (let c = 0; c < 16; c++) if (o[2 + (c >> 3)] & (1 << (c & 7))) b.add(c); return b; },
+    get xy() { const xy = new Float32Array(n * 2); for (let i = 0; i < n; i++) { const z = 4 + n * 16 + i * 4; xy[2 * i] = ((o[z] * 256 + o[z + 1]) / 65535) * w; xy[2 * i + 1] = ((o[z + 2] * 256 + o[z + 3]) / 65535) * h; } return xy; } };
+}
+const ones = (v) => { v -= (v >>> 1) & 0x55555555; v = (v & 0x33333333) + ((v >>> 2) & 0x33333333); return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+/** How many of the strongest points of b have a near twin in a: quick, only to choose which pictures are worth a real look. */
+export function hint(a, b, na = 80, nb = 40, near = 26) {
+  const A = a.bits, B = b.bits, n = Math.min(na, a.n) * 4, m = Math.min(nb, b.n) * 4; let c = 0;
+  for (let j = 0; j < m; j += 4) { const p = B[j], q = B[j + 1], r = B[j + 2], s = B[j + 3]; for (let i = 0; i < n; i += 4) { const d = ones(A[i] ^ p) + ones(A[i + 1] ^ q); if (d > near) continue; if (d + ones(A[i + 2] ^ r) + ones(A[i + 3] ^ s) <= near) { c++; break; } } }
+  return c;
+}
+/** compare() for two fingerprints. */
+export function compareSigns(a, b) {
+  const m = [], p = a.xy, q = b.xy; for (let i = 0; i < a.n; i++) { let b1 = 129, b2 = 129, j1 = 0; for (let j = 0; j < b.n; j++) { const d = ones(a.bits[i * 4] ^ b.bits[j * 4]) + ones(a.bits[i * 4 + 1] ^ b.bits[j * 4 + 1]) + ones(a.bits[i * 4 + 2] ^ b.bits[j * 4 + 2]) + ones(a.bits[i * 4 + 3] ^ b.bits[j * 4 + 3]); if (d < b1) { b2 = b1; b1 = d; j1 = j; } else if (d < b2) b2 = d; } if (b1 < 40 && b1 < 0.8 * b2) m.push([p[2 * i], p[2 * i + 1], q[2 * j1], q[2 * j1 + 1]]); }
+  return settle(m, { w: a.w, h: a.h, n: a.n, burnt: a.burnt, xy: p }, b);
+}
+/** The same thing beyond doubt: seen from both sides, over most of it, and in its middle too, for sister designs share their frame. */
+export function twins(a, b) { const p = compareSigns(a, b); if (p.n < 16 || p.cover < 0.6 || p.mid < 0.5) return null; const q = compareSigns(b, a); return q.n < 16 || q.cover < 0.6 || q.mid < 0.5 ? null : { n: Math.min(p.n, q.n), M: p.M }; }
+/** Are the colours of picture b different where it shows what a shows? M = where a's points lie in b, both taken as 420 px long. */
+export const shade = (a, b, M) => { const z = Math.max(b.w, b.h) / 420; return tint(a, b, M.map((v) => v * z)); };
 
 // ---------- barcode on a box (EAN-13, the kind every Japanese product carries)
 const EAN_L = ["3211", "2221", "2122", "1411", "1132", "1231", "1114", "1312", "1213", "3112"].map((s) => [...s].map(Number)), EAN_FIRST = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];

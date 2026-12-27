@@ -1,15 +1,39 @@
 /** @OnlyCurrentDoc ใช้ได้เฉพาะชีตนี้เท่านั้น */
-// รุ่น 2: รับชิ้นที่ติ๊ก "เก็บลงตาราง" จากแอป Wawa เช็กราคา มาต่อแถวในชีตนี้ใบเดียว
+// รุ่น 3: รับชิ้นที่ติ๊ก "เก็บลงตาราง" จากแอป Wawa เช็กราคา มาต่อแถวในชีตนี้ใบเดียว
 // ลำดับช่อง ความกว้าง สี และช่องที่ซ่อน แอปเป็นคนส่งมา จะปรับหน้าตาทีหลังได้โดยไม่ต้องแก้โค้ดนี้อีก
-const TAB = 'ของที่เก็บ', ID = 'รหัส', PIC = 'รูป';
+// รุ่น 3 เพิ่ม: ให้แอปอ่านของที่เคยส่องกลับไปใช้ได้ ข้อมูลส่วนนี้อยู่ในแท็บที่ซ่อนไว้ (DATA) อย่าลบแท็บนี้
+const TAB = 'ของที่เก็บ', ID = 'รหัส', PIC = 'รูป', DATA = 'ข้อมูลแอป', PRICE = 'ราคาที่ตั้งขายจริง', PAGE = 800;
 
-function doGet() { return reply({ ok: true, app: 'wawa-sheet', ver: 2 }); }
+function doGet(e) {
+  try {
+    const q = (e && e.parameter) || {}, ss = SpreadsheetApp.getActiveSpreadsheet(), o = { ok: true, app: 'wawa-sheet', ver: 3, name: ss.getName() }, s = ss.getSheetByName(DATA), n = s ? s.getLastRow() : 0;
+    if (q.from !== undefined) { // ลายนิ้วมือของรูป ส่งเฉพาะบรรทัดที่แอปยังไม่มี ทีละหน้า ตารางยาวแค่ไหนก็ไม่ต้องส่งใหม่ทั้งหมด
+      const from = Math.max(0, Number(q.from) || 0), k = Math.min(PAGE, n - from); o.total = n; o.rows = k > 0 ? s.getRange(from + 1, 1, k, 2).getValues() : [];
+    }
+    if (q.id !== undefined) { // ชิ้นเดียวที่แอปเทียบรูปแล้วว่าตรง ถ้าเจ้าของลบแถวไปแล้วก็ไม่ส่ง
+      const at = n ? column(s, 1, 1, n).lastIndexOf(q.id) : -1, t = ss.getSheetByName(TAB), row = at >= 0 && t ? lineOf(t, q.id) : 0; o.one = null;
+      if (row) { const head = t.getRange(1, 1, 1, t.getLastColumn()).getValues()[0].map(String), v = s.getRange(at + 1, 1, 1, 4).getValues()[0], x = head.indexOf(PRICE) + 1; o.one = { id: q.id, pic: v[2], data: v[3], own: x ? t.getRange(row, x).getValues()[0][0] : '' }; }
+    }
+    return reply(o);
+  } catch (err) { return reply({ ok: false, msg: String(err).slice(0, 200) }); }
+}
+const column = (s, y, x, n) => (n > 0 ? s.getRange(y, x, n, 1).getValues().map((r) => String(r[0])) : []);
+function lineOf(t, id) { const x = t.getRange(1, 1, 1, t.getLastColumn()).getValues()[0].map(String).indexOf(ID) + 1, at = x ? column(t, 2, x, t.getLastRow() - 1).indexOf(id) : -1; return at < 0 ? 0 : at + 2; }
+
+// แท็บข้อมูลของแอป: [รหัส, ลายนิ้วมือของรูป, รูปเล็ก, ผลที่ค้นได้] ต่อท้ายอย่างเดียว ไม่ลบบรรทัด เพื่อให้แอปถามต่อจากบรรทัดเดิมได้
+function store(ss, list, alive) {
+  const s = ss.getSheetByName(DATA) || ss.insertSheet(DATA, ss.getNumSheets()); if (!s.isSheetHidden()) s.hideSheet();
+  const n = s.getLastRow(), ids = column(s, 1, 1, n), fresh = [];
+  list.forEach((r) => { if (alive.indexOf(r.id) < 0) return; const v = [[r.id, String(r.sig), String(r.pic), String(r.data)]], at = ids.indexOf(r.id); if (at < 0) fresh.push(v[0]); else s.getRange(at + 1, 1, 1, 4).setValues(v); });
+  if (fresh.length) { const need = n + fresh.length - s.getMaxRows(); if (need > 0) s.insertRowsAfter(s.getMaxRows(), need + 200); s.getRange(n + 1, 1, fresh.length, 4).setValues(fresh); }
+}
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
     const d = JSON.parse(e.postData.contents), look = d.look || {}, blank = d.blank || {}, ss = SpreadsheetApp.getActiveSpreadsheet(), notes = [];
+    if (d.store) { const t = ss.getSheetByName(TAB), x = t && t.getLastColumn() ? t.getRange(1, 1, 1, t.getLastColumn()).getValues()[0].map(String).indexOf(ID) + 1 : 0; store(ss, d.store, x ? column(t, 2, x, t.getLastRow() - 1) : []); return reply({ ok: true, ver: 3 }); }
     const nice = (what, fn) => { try { fn(); } catch (err) { notes.push(what + ': ' + String(err).slice(0, 80)); } }; // แต่งหน้าตาไม่ได้ ข้อมูลก็ต้องเข้า
     const s = ss.getSheetByName(TAB) || ss.insertSheet(TAB, 0);
 
@@ -56,8 +80,9 @@ function doPost(e) {
       const row = s.getRange(at + 2, 1, 1, head.length).getValues()[0], own = (d.own || []).concat(head.filter((h) => (d.head || []).indexOf(h) < 0 && h !== ID && (d.old || []).indexOf(h) < 0));
       if (own.some((h) => head.indexOf(h) >= 0 && row[head.indexOf(h)] !== '' && row[head.indexOf(h)] !== blank[h])) return;
       s.deleteRow(at + 2); ids.splice(at, 1);
+      nice('data', () => { const z = ss.getSheetByName(DATA), k = z ? column(z, 1, 1, z.getLastRow()).indexOf(id) : -1; if (k >= 0) z.getRange(k + 1, 1, 1, 4).setValues([['-', '', '', '']]); });
     });
-    return reply({ ok: true, n: ids.length, ver: 2, notes: notes.slice(0, 5) });
+    return reply({ ok: true, n: ids.length, ver: 3, notes: notes.slice(0, 5) });
   } catch (err) { return reply({ ok: false, msg: String(err).slice(0, 200) }); } finally { lock.releaseLock(); }
 }
 

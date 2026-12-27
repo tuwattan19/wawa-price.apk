@@ -1,5 +1,5 @@
 // Heavy work off the screen thread: finding the items in a photo, and comparing listing photos with a crop.
-import { features, look, barcodes } from "./feat.js";
+import { features, look, barcodes, sign, unsign, hint, twins, shade } from "./feat.js";
 let sess, ort, base;
 async function model() {
   if (sess) return sess;
@@ -101,7 +101,7 @@ async function feat(bmp, side) {
   for (let i = 0; i < g.length; i++) g[i] = d[4 * i] * 0.299 + d[4 * i + 1] * 0.587 + d[4 * i + 2] * 0.114;
   const f = features(g, w, h); f.rgb = d; return f;
 }
-const refs = new Map();
+const refs = new Map(), shelf = new Map();
 const ops = {
   async init(m) { base = m.base; },
   // one empty run: the first pass on a phone is much slower than the next ones, so it happens before the photo comes
@@ -114,5 +114,13 @@ const ops = {
   async ref({ key, blob }) { const bmp = await createImageBitmap(blob); refs.set(key, { a: await feat(bmp, 420), b: await feat(bmp, 320) }); bmp.close(); },
   async same({ key, blob }) { const r = refs.get(key); if (!r) return null; const bmp = await createImageBitmap(blob), c = await look(r, (side) => feat(bmp, side)); bmp.close(); return c; },
   async drop({ key }) { refs.delete(key); },
+  // the owner's table: this worker's share of the fingerprints, looked through in two steps, a quick one over all and a real one over the most likely
+  async sign({ blob }) { const bmp = await createImageBitmap(blob), f = await feat(bmp, 420); bmp.close(); return sign(f); },
+  async shelve({ add = [], drop = [], clear }) { if (clear) shelf.clear(); for (const id of drop) shelf.delete(id); for (const [id, s] of add) if (s?.length > 200) shelf.set(id, unsign(s)); },
+  async seek({ s }) {
+    const q = unsign(s), top = []; let low = 1; for (const [id, x] of shelf) { const n = hint(q, x); if (n > low) { top.push([n, id, x]); if (top.length > 24) { top.sort((a, b) => b[0] - a[0]); top.length = 12; low = top[11][0]; } } }
+    return top.sort((a, b) => b[0] - a[0]).slice(0, 12).flatMap(([, id, x]) => { const c = twins(q, x); return c ? [{ id, n: c.n, M: c.M }] : []; });
+  },
+  async shade({ blob, pic, M }) { const [a, b] = await Promise.all([[blob, 420], [pic, 160]].map(async ([f, side]) => { const bmp = await createImageBitmap(f), k = side / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k), rgb = pixels(bmp, w, h); bmp.close(); return { w, h, rgb }; })); return shade(a, b, M); },
 };
 if (typeof WorkerGlobalScope !== "undefined") onmessage = async (e) => { try { postMessage({ id: e.data.id, ok: await ops[e.data.op](e.data) }); } catch (err) { postMessage({ id: e.data.id, err: String(err?.message || err) }); } };
