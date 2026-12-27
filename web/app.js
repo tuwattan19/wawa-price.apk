@@ -53,7 +53,7 @@ async function openPhoto(file) {
     c.width = Math.round(full.width * s); c.height = Math.round(full.height * s); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); reading = readCodes(full).catch(() => []); reading.then(() => full.close()); img = c; looking = findItems(); looking.catch(() => {}); // starts while the picture for the screen is still being made
     img.url = URL.createObjectURL(await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85)));
   } catch { note = "เปิดรูปนี้ไม่ได้ ลองรูปอื่น (PHOTO)"; return go("home"); }
-  detecting = true; go("photo");
+  detecting = true; go("photo"); known.sync();
   try {
     const found = await Promise.race([looking, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 60000))]);
     if (me !== scanId) return; const mine = boxes; // boxes drawn by hand while waiting stay
@@ -93,6 +93,10 @@ async function one(row, me, query = "") {
   const live = () => me === scanId; if (!live()) return;
   try {
     const [blob, small] = await Promise.all([crop(row.b, 1000), crop(row.b, 400, 0.85)]); row.big ||= await dataUrl(small);
+    if (!query && !row.keep && !row.fresh) {
+      let k = null; try { row.sig ||= await workers().one().call("sign", { blob: small }); k = await known.find(row.sig, small); } catch { /* searched as usual */ } if (!live()) return;
+      if (k) { Object.assign(row, { old: k.t, oldPic: k.pic, set: k.own, r: k.r, pin: k.pin, packs: k.packs, memo: k.memo, story: k.story, done: true }); return draw(); }
+    }
     if (!query && !row.keep && !row.jan && !row.fresh) { const k = await picks.find(small); if (!live()) return; if (k) Object.assign(row, { keep: k.lens, mem: k.id, memT: k.t, pin: k.pin, packs: k.packs, memo: k.memo }); }
     const r = await lookup({ blob, small, key: S.key, cmp, query, jan: row.jan, deep: rows.length < 5, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live() && !row.again) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
     if (!live()) return; if (query) r.lens = row.keep || []; row.r = pinned(row, row.no?.length ? without(r, row.no) : r); if (r.via && r.via !== "jan") row.keep = r.lens;
@@ -101,7 +105,7 @@ async function one(row, me, query = "") {
 }
 /** The pages with the closest pictures are what the owner judges by, so their prices are read without waiting for a tap. */
 async function fill(row, live) {
-  const r = row.r; if (mine(r)) return; const l = r.lens.filter((m, n) => (m.same || n < 6) && shopPage(m) && !isYen(m) && !m.ask);
+  const r = row.r; if (mine(r) || row.old) return; const l = r.lens.filter((m, n) => (m.same || n < 6) && shopPage(m) && !isYen(m) && !m.ask);
   await Promise.all(l.map((m) => ask(m).then(() => { if (live() && row.r === r) draw(); }, () => {}))); if (l.length && live() && row.r === r && rows.every((x) => x.done)) save();
 }
 const refreshQuota = () => S.key && lens.quota(S.key).then((q) => { quota = q; draw(); }, () => {});
@@ -128,7 +132,7 @@ let kept = load("kept"), gone = load("gone"), sending = false, sendErr = "", ful
 const idOf = (row) => `${scanT.toString(36)}-${row.i + 1}`;
 const before = (row) => { const r = row.r || {}, who = faces(r); return kept.find((k) => k.scan !== scanT && (alike(k.who, who) || (k.q && k.q === r.query && mine(r) && !storyless(r)))); };
 /** Dear things are ticked by themselves, unless the very same thing is in the table already; the owner's own tap always wins. */
-const byApp = (row) => row.done && !scanning && judge(row.r, S.hot).k === "high" && !before(row), ticked = (row) => row.tick ?? byApp(row);
+const byApp = (row) => row.done && !scanning && judge(row.r, S.hot).k === "high" && !row.old && !before(row), ticked = (row) => row.tick ?? byApp(row);
 /** The level as the table keeps it: an unsettled item always says which way it points, or that nothing tells. */
 function levelOf(row) {
   const r = row.r, j = judge(r, S.hot);
@@ -161,7 +165,7 @@ function cellsOf(row) {
   const only = own ? r.list.filter((i) => i.price && !i.lot && !i.other && (i.sure || i.look) && !(i.pack && !r.pack) && (!i.recolor || r.recolor)) : [], went = only.filter((i) => i.sold).sort((a, b) => a.price - b.price), now = only.filter((i) => !i.sold), span = (p) => (p.length ? (p[0] < p[p.length - 1] ? `${yen(p[0])} ถึง ${yen(p[p.length - 1])}` : yen(p[0])) : ""), low = now.reduce((a, b) => (!a || b.price < a.price ? b : a), null), marks = {}; best.slice(0, 40).forEach((i) => stateOf(i).forEach(([w]) => (marks[w] = (marks[w] || 0) + 1)));
   // who took it and why comes first, then what the app saw at that moment; advice meant for the screen is left out
   const byHand = row.tick !== undefined, again = before(row), odd = [...sp.map((x) => SPECIAL[x.k](x)[1]), r.errs?.length && j.by !== "lack" ? "ข้อมูลบางเว็บยังไม่ครบ" : ""].filter(Boolean);
-  const reason = [!byHand ? "แอปติ๊กให้ เพราะราคาสูง" : row.saw ? "ส่องเองแล้วเจอราคาสูง" : "ส่องเองแล้วตัดสินใจเอามา", ...new Set([(byHand ? "ตอนส่องแอปบอกว่า " : "") + factOf(r), ...odd, row.pin?.length && row.memo && `โน้ต: ${plain(row.memo)}`, again && `เคยเก็บของแบบเดียวกันไว้แล้วเมื่อ ${dmy(again.t)}`].filter(Boolean))].join("\n");
+  const reason = [!byHand ? "แอปติ๊กให้ เพราะราคาสูง" : row.saw ? "ส่องเองแล้วเจอราคาสูง" : "ส่องเองแล้วตัดสินใจเอามา", ...new Set([(byHand ? "ตอนส่องแอปบอกว่า " : "") + factOf(r), ...odd, row.pin?.length && row.memo && `โน้ต: ${plain(row.memo)}`, row.old ? `ราคาจากตารางที่ส่องไว้เมื่อ ${dmy(row.old)}` : again && `เคยเก็บของแบบเดียวกันไว้แล้วเมื่อ ${dmy(again.t)}`].filter(Boolean))].join("\n");
   const link = (i) => i && { u: i.url, t: `${i.sold ? "ขายแล้ว" : "ยังขายอยู่"} ${yen(i.price)}${when(i) ? ` ${when(i)}` : ""} ${SRC[i.src] || siteName({ site: i.site || "", link: i.url })}${i.pack ? " ขายรวมหลายชิ้น" : ""}${stateOf(i).map(([w]) => " " + w).join("")}` }, by = own ? show.map(link) : closest(r).map(({ m, set, pin }) => ({ u: m.link, t: `${pin ? "ตัวที่เลือกเอง" : "หน้าตาคล้าย"} ${[isYen(m) ? yen(m.price) : "", stateL(m), set ? "ขายรวมหลายชิ้น" : "", siteName(m)].filter(Boolean).join(" ")}` }));
   return { "วันที่": `${new Date(scanT).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short" })}\n${new Date(scanT).toTimeString().slice(0, 5)}`, "ของแบบไหน": thingOf(r), "ระดับ": levelOf(row) + (baseOf(r) ? ` (${baseOf(r)})` : ""), "เก็บเพราะอะไร": reason, "หลักฐาน": !own ? "ไม่เจอตัวตรง" : { pin: "เลือกเองจากรูป", line: "เลือกรุ่นเอง", }[r.from] || (r.recolor ? "ลายตรง คนละสี" : "รูปตรง"),
     "ช่วงราคา ¥": span(only.map((i) => i.price).sort((a, b) => a - b)) + (r.pack ? " (ขายรวม)" : ""), "ขายแล้ว กี่ชิ้น": !own ? "" : !went.length ? "ไม่พบ" : `${went.length} ชิ้น\n${went.length > 3 ? span(went.map((i) => i.price)) : went.map((i) => yen(i.price) + (when(i) ? ` (${when(i)})` : "")).join("\n")}`, "ยังขายอยู่ กี่ชิ้น": own ? now.length : "", "ยังขายอยู่ ถูกสุด ¥": low ? { u: low.url, t: yen(low.price) } : own ? "ไม่พบ" : "", "ราคากลาง ¥ (฿)": own ? `${yen(r.price)} (${thb(r.price)})` : "", "ลิงก์สำหรับมือถือ": by[0]?.u || "", "สภาพตามประกาศ": Object.entries(marks).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "), "ส่องซ้ำไหม": byHand ? "ส่องเองแล้ว" : odd.length ? "ควรส่องซ้ำ" : "ไม่จำเป็น",
@@ -172,9 +176,10 @@ function cellsOf(row) {
 function keep() {
   for (const row of rows) {
     if (!row.done || !row.r) continue; const id = idOf(row), at = kept.findIndex((k) => k.id === id);
-    if (!ticked(row)) { if (at >= 0) { kept.splice(at, 1); gone.push(id); } continue; }
+    if (!ticked(row)) { if (at >= 0) { kept.splice(at, 1); gone.push(id); known.forget(id); } continue; }
     const cells = cellsOf(row), old = kept[at], same = old && JSON.stringify(old.cells) === JSON.stringify(cells);
     if (!same) { const k = { id, scan: scanT, t: scanT, pic: row.mini || row.thumb, who: faces(row.r), q: row.r.query, price: (mine(row.r) && row.r.price) || null, cells, sent: false }; if (at >= 0) kept[at] = k; else kept.push(k); gone = gone.filter((g) => g !== id); }
+    known.put(row, id, row.old || scanT).catch(() => {});
   }
   store2();
 }
@@ -195,6 +200,7 @@ async function send() {
       await sheet.send(url, { head: fresh ? [...HEAD.slice(0, 5), ...MID, ...HEAD.slice(5)] : HEAD, old: MID, own: OWN, blank: BLANK, look: { ...LOOK, again: fresh }, rows, del }); if (fresh) localStorage.setItem("looks", `${LOOKS} ${url.slice(-12)}`);
       gone = gone.filter((g) => !del.includes(g)); part.forEach((k, n) => { const now = kept.find((x) => x.id === k.id); if (!now) gone.push(k.id); else if (JSON.stringify(now.cells) === was[n]) now.sent = true; }); put("kept", kept); put("gone", gone); sendErr = "";
     }
+    setTimeout(() => known.sync(true), 1500);
   } catch (e) { sendErr = e.code === "ACCESS" ? "ชีตไม่ให้แอปเข้า ตอน Deploy ต้องเลือก Who has access เป็น Anyone" : e.code === "SCRIPT" ? `ชีตตอบว่าทำไม่ได้: ${e.detail}` : "ยังส่งไม่ได้ เน็ตอาจไม่มี แอปจะส่งให้เองทีหลัง"; if (!e.code || !/ACCESS|SCRIPT/.test(e.code)) { clearTimeout(later); later = setTimeout(send, 60e3); } } // a weak line often never reports itself as gone
   sending = false; if (screen !== "photo") draw();
 }
@@ -206,7 +212,7 @@ async function copyTable() {
 }
 
 // last table survives when Android closes the app behind an opened web page
-const packed = (full, big) => rows.map((r) => ({ i: r.i, done: true, thumb: r.thumb, mini: r.mini, tick: r.tick, saw: r.saw, b: r.b, no: r.no, pin: r.pin, packs: r.packs, memo: r.memo, mem: r.mem, memT: r.memT, big: big ? r.big : undefined, story: r.story?.no === "wait" ? null : r.story, r: { ...r.r, list: r.r.list.slice(0, 150), lens: r.r.lens.slice(0, 40), base: full ? r.r.base : undefined } }));
+const packed = (full, big) => rows.map((r) => ({ i: r.i, done: true, thumb: r.thumb, mini: r.mini, tick: r.tick, saw: r.saw, b: r.b, no: r.no, pin: r.pin, packs: r.packs, memo: r.memo, mem: r.mem, memT: r.memT, old: r.old, oldPic: r.oldPic, set: r.set, big: big ? r.big : undefined, story: r.story?.no === "wait" ? null : r.story, r: { ...r.r, list: r.r.list.slice(0, 150), lens: r.r.lens.slice(0, 40), base: full ? r.r.base : undefined } }));
 const save = (full = true) => { if (full) { keep(); if (rows.length && !scanning && rows.every((r) => r.done)) past.put({ id: scanT, rows: packed(true, true) }); } try { localStorage.setItem("last", JSON.stringify({ t: Date.now(), ver: 3, scanT, rows: packed(full) })); } catch { if (full) save(false); else localStorage.removeItem("last"); } };
 // ---------- finished searches stay on the phone: looking again must not cost another search of the monthly allowance
 const phoneLens = () => window.Capacitor?.isPluginAvailable?.("PhoneLens") ? window.Capacitor.Plugins.PhoneLens : null; // only in the APK of build 24 and later
@@ -229,6 +235,73 @@ const KNOWN = 60, picks = {
     return best?.x || null;
   },
 };
+// ---------- the table is looked through before a search is paid for (27 Dec 2026): a clear picture match shows what the table says, as it stood then, and asks no site for today's price
+const b64 = (u) => { let t = ""; for (let i = 0; i < u.length; i += 8192) t += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(t); }, un64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+const flow = (data, by) => new Response(new Blob([data]).stream().pipeThrough(by)), squeeze = async (o) => window.CompressionStream ? "g" + b64(new Uint8Array(await flow(JSON.stringify(o), new CompressionStream("gzip")).arrayBuffer())) : "j" + JSON.stringify(o);
+const unsqueeze = async (t) => JSON.parse(t[0] === "g" ? await flow(un64(t.slice(1)), new DecompressionStream("gzip")).text() : t.slice(1));
+/** A result cut down to what its answer rests on. When fewer listings would change the answer, all of them stay. */
+function slim(r) {
+  const own = (i) => near(i) < 1 || i.used || i.pin || i.pack, k = JSON.stringify(judge(r, S.hot)), list = [...r.list].sort((a, b) => own(b) - own(a)).slice(0, Math.max(24, r.list.filter(own).length)), few = { ...r, base: undefined, list, lens: r.lens.slice(0, 12), errs: [] };
+  return JSON.stringify(judge(few, S.hot)) === k ? few : { ...few, list: r.list.slice(0, 150), errs: r.errs };
+}
+const sheetTag = () => S.sheet.slice(-12), sheetIs = () => { try { const x = JSON.parse(localStorage.getItem("sheetIs")); return x?.tag === sheetTag() ? x : {}; } catch { return {}; } };
+const known = {
+  own: new Map(), run: shelf("wawa-mine"), net: shelf("wawa-table"), n: 0, at: 0, busy: null, // own = things kept on this phone, whole; net = fingerprints of everything in the sheet, in pages
+  shelve(l) { const w = workers().all; w.forEach((x, k) => { const add = l.filter(([id]) => parseInt(id, 36) % w.length === k); if (add.length) x.call("shelve", { add }).catch(() => {}); }); },
+  forget(id) { this.own.delete(id); this.run("readwrite", (s) => { s.delete(id); }).catch(() => {}); if (W) W.all.forEach((w) => w.call("shelve", { drop: [id] }).catch(() => {})); },
+  async load() {
+    try { const pages = ((await this.net("readonly", (s) => s.getAll())) || []).filter((p) => p.tag === sheetTag()); for (const p of pages) { this.shelve(p.rows); this.n += p.rows.length; } } catch { /* read again from the sheet */ }
+    try { for (const x of (await this.run("readonly", (s) => s.getAll())) || []) if (!this.own.has(x.id)) { this.own.set(x.id, x); this.shelve([[x.id, x.sig]]); } } catch { /* nothing kept yet */ }
+  },
+  /** One ticked thing with its picture and answer, for this phone and for the sheet. */
+  async put(row, id, t) {
+    const mark = JSON.stringify([row.pin, row.packs, row.memo, row.no, row.r.price, row.r.status, row.r.picked, row.r.list.length, !!row.story?.facts]), had = this.own.get(id); if (had?.mark === mark || !row.big) return;
+    const big = await (await fetch(row.big)).blob(), bmp = await createImageBitmap(big), k = Math.min(1, 160 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+    const x = { id, mark, sig: had?.sig || row.sig || (await workers().one().call("sign", { blob: big })), pic: c.toDataURL("image/webp", 0.6), data: await squeeze({ t, r: slim(row.r), pin: row.pin, packs: row.packs, memo: row.memo, story: row.story?.no ? null : row.story }), up: "" };
+    if (x.data.length > 49000 || !kept.some((q) => q.id === id)) return; // more than one cell of the sheet holds, or no longer ticked
+    this.own.set(id, x); this.shelve([[id, x.sig]]); await this.run("readwrite", (s) => { s.put(x); });
+  },
+  /** Things ticked before this build: their pictures are still among the past scans. */
+  async old() {
+    for (const k of kept) if (!this.own.has(k.id)) try { const x = await past.run("readonly", (s) => s.get(k.scan)), row = x?.rows.find((r) => `${x.id.toString(36)}-${r.i + 1}` === k.id); if (row?.r) await this.put(row, k.id, k.scan); } catch { /* that one is searched as usual */ }
+  },
+  /** New lines of the sheet come to the phone, new things of the phone go to the sheet. With the first scripts, which cannot be read, nothing happens. */
+  sync(now) {
+    if (this.busy || !S.sheet || (!now && Date.now() - this.at < 60e3)) return this.busy;
+    return (this.busy = (async () => {
+      const url = S.sheet, tag = sheetTag();
+      try {
+        await this.loaded; if (localStorage.getItem("tableOf") !== tag) await this.clear(tag);
+        for (;;) {
+          const a = await sheet.read(url, this.n); if (S.sheet !== url) return; localStorage.setItem("sheetIs", JSON.stringify({ tag, name: a.name, ver: a.ver })); if (!Array.isArray(a.rows)) return;
+          if (a.total < this.n) { await this.clear(tag); continue; } // another table, or it was emptied
+          if (a.rows.length) { const rows = a.rows.map(([id, s]) => { try { return [String(id), un64(s)]; } catch { return ["-", new Uint8Array()]; } }), from = this.n; await this.net("readwrite", (s) => { s.put({ id: from, tag, rows }); }); this.shelve(rows); this.n += rows.length; }
+          if (!a.rows.length || this.n >= a.total) break;
+        }
+        for (;;) {
+          const part = [...this.own.values()].filter((x) => x.up !== tag && kept.some((k) => k.id === x.id && k.sent)).slice(0, 8); if (!part.length || S.sheet !== url) break;
+          await sheet.send(url, { store: part.map((x) => ({ id: x.id, sig: b64(x.sig), pic: x.pic, data: x.data })) });
+          for (const x of part) if (this.own.get(x.id) === x) { x.up = tag; await this.run("readwrite", (s) => { s.put(x); }); }
+        }
+        const done = [...this.own.values()].filter((x) => x.up === tag).sort((a, b) => parseInt(a.id, 36) - parseInt(b.id, 36)); for (const x of done.slice(0, Math.max(0, done.length - 300))) { this.own.delete(x.id); await this.run("readwrite", (s) => { s.delete(x.id); }); } // safe in the sheet
+      } catch { /* no line, or the sheet is busy: tried again later */ } finally { this.busy = null; this.at = Date.now(); if (screen === "settings") draw(); }
+    })());
+  },
+  async clear(tag) { this.n = 0; localStorage.setItem("tableOf", tag); await this.net("readwrite", (s) => { s.clear(); }); await Promise.all(workers().all.map((w) => w.call("shelve", { clear: true }))); this.shelve([...this.own.values()].map((x) => [x.id, x.sig])); },
+  /** The thing in the table that this crop shows beyond doubt, the newest if there are several. */
+  async find(sig, small) {
+    await Promise.race([Promise.all([this.loaded, this.busy]), new Promise((r) => setTimeout(r, 2500))]); if (!this.own.size && !this.n) return null;
+    const hits = (await Promise.all(workers().all.map((w) => w.call("seek", { s: sig })))).flat(), top = Math.max(0, ...hits.map((h) => h.n)), when = (h) => parseInt(h.id, 36);
+    for (const h of hits.filter((h) => h.n >= 0.6 * top).sort((a, b) => when(b) - when(a)).slice(0, 3)) {
+      let x = this.own.get(h.id); if (S.sheet && sheetIs().ver >= 3 && (!x || x.up === sheetTag())) try { const y = await sheet.one(S.sheet, h.id); if (!y) { this.forget(h.id); continue; } x = y; } catch { /* the phone's own copy, if there is one */ }
+      if (!x || !/^data:image\//.test(x.pic)) continue; const tint = await workers().one().call("shade", { blob: small, pic: await (await fetch(x.pic)).blob(), M: h.M }); if (otherHue({ tint })) continue;
+      const d = await unsqueeze(x.data); if (Array.isArray(d?.r?.list) && Array.isArray(d.r.lens) && d.t) return { ...d, pic: x.pic, own: Number(x.own) || 0 };
+    }
+    return null;
+  },
+};
+/** Said on the card and on the item's page: this comes from the table, it is old, and searching anew is up to the owner. */
+const oldHtml = (row) => row.old ? `<div class="old"><img src="${esc(row.oldPic || "")}" alt="รูปในตาราง"><div><b>เจอในตาราง เคยส่องไว้แล้ว</b>ข้อมูลเก่าเมื่อ ${dmy(row.old)} ไม่ใช่ราคาวันนี้${row.set ? `<br>คุณตั้งขายไว้ ฿${row.set.toLocaleString("en-US")}` : ""}</div>${row.done && img ? `<button class="icon" data-anew="${row.i}">ลองค้นใหม่ไหม <small>(ใช้ 1 โควตา)</small></button>` : ""}</div>` : "";
 const PAST = 30, past = {
   list: [], run: shelf("wawa"), // [{id, n, pics, top}], newest first: enough for the screen, the rest is read when one is opened
   brief: (x) => { const p = x.rows.filter((r) => mine(r.r)).map((r) => r.r.price); return { id: x.id, n: x.rows.length, pics: x.rows.slice(0, 4).map((r) => r.mini || r.thumb), top: p.length ? Math.max(...p) : 0 }; },
@@ -275,7 +348,7 @@ const VIEW = {
     <button class="big" data-a="search" ${detecting ? "disabled" : ""}>${n ? `ค้นหาทั้ง ${n} ชิ้น` : "ค้นหาทั้งรูป"}</button>${quota ? `<div class="quota">ใช้โควตาไม่เกิน ${n || 1} จากที่เหลือ ${quota.left}<br>ค้นราคาอย่างเดียว ประวัติเลือกกดทีหลังได้</div>` : ""}</div></div>`;
   },
   table: () => {
-    const left = rows.filter((r) => !r.done).length, k = img ? fit(innerWidth - 20, innerHeight * 0.26) : 0, errs = [...new Set(rows.flatMap((r) => (r.r?.errs || []).map((e) => e.message)))];
+    const left = rows.filter((r) => !r.done).length, k = img ? fit(innerWidth - 20, innerHeight * 0.26) : 0, errs = [...new Set(rows.flatMap((r) => (r.old ? [] : r.r?.errs || []).map((e) => e.message)))];
     const by = (k, t) => `<button data-sort="${k}" aria-pressed="${sort.by === k}" class="${sort.by === k ? "on" : ""}">${t}${sort.by === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</button>`;
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ${fromPast ? "กลับ" : "ถ่ายใหม่"}</button><b>${left ? `ค้นอยู่ เหลือ ${left} ชิ้น` : scanning ? "กำลังตรวจให้ครบ…" : `เสร็จแล้ว ${rows.length} ชิ้น`}</b>${leftHtml()}</div>
     ${errs.length && (left || scanning) ? `<div class="note ok">เน็ตหรือเว็บตอบช้า เดี๋ยวแอปลองใหม่ให้เองตอนท้าย</div>` : errs.map((e) => `<div class="note">${esc(e)}</div>`).join("")}${errs.length && !left && !scanning && img ? `<div style="padding:0 10px 8px"><button class="icon" data-a="retry" style="width:100%">ลองใหม่เฉพาะชิ้นที่ยังไม่ครบ</button></div>` : ""}
@@ -292,7 +365,7 @@ const VIEW = {
     <label for="k">SerpApi key</label><small>${S.key ? `ใส่ไว้แล้ว (ลงท้าย ${esc(S.key.slice(-4))}) วางอันใหม่เมื่ออยากเปลี่ยนเท่านั้น` : "ใช้ค้นด้วยรูป ฟรี 250 ชิ้นต่อเดือน เก็บในเครื่องนี้เท่านั้น"}</small><input class="field" id="k" type="password" autocomplete="off" placeholder="วาง key ที่นี่">
     <label for="r">1 เยน = กี่บาท</label><input class="field" id="r" type="number" inputmode="decimal" step="0.001" value="${S.rate}">
     <label for="h">ไฮไลต์ชิ้นที่ขายได้ตั้งแต่กี่เยน</label><small>ตอนนี้เท่ากับ ${thb(S.hot)}</small><input class="field" id="h" type="number" inputmode="numeric" step="100" value="${S.hot}">
-    <label for="g">ลิงก์ Google Sheets</label><small>${S.sheet ? "ต่อไว้แล้ว วางลิงก์ใหม่เมื่ออยากเปลี่ยนเท่านั้น" : "ลิงก์ที่ลงท้ายด้วย /exec จากตอนตั้งค่าชีต ไม่ใส่ก็ใช้แอปได้"}</small><input class="field" id="g" type="url" autocomplete="off" placeholder="วางลิงก์ที่นี่">
+    <label for="g">ลิงก์ Google Sheets</label><small>${S.sheet ? `${sheetIs().name ? `ต่ออยู่กับชีตชื่อ <b class="sheet">${esc(sheetIs().name)}</b>${known.n ? ` มีของที่เคยส่อง ${known.n.toLocaleString("en-US")} ชิ้นให้เทียบ` : ""}` : `ต่อไว้แล้ว ลิงก์ลงท้ายด้วย <b class="sheet">…${esc(S.sheet.slice(-11, -5))}/exec</b> ชื่อชีตจะขึ้นเมื่อวางโค้ดชีตรุ่นใหม่แล้ว`} วางลิงก์ใหม่เมื่ออยากเปลี่ยนเท่านั้น` : "ลิงก์ที่ลงท้ายด้วย /exec จากตอนตั้งค่าชีต ไม่ใส่ก็ใช้แอปได้"}</small><input class="field" id="g" type="url" autocomplete="off" placeholder="วางลิงก์ที่นี่">
     <button class="big" data-a="save">บันทึก</button>
     <details><summary>ตรวจระบบ</summary><button class="icon" data-a="check" style="width:100%">ตรวจทุกเว็บตอนนี้</button><div id="chk" style="padding:10px 0"></div><small>รุ่น ${env.version}${env.ota ? " (แก้ผ่านเน็ตแล้ว)" : ""}</small></details></div></div>`,
 };
@@ -383,7 +456,7 @@ const bestOf = (r) => { const l = r.list.filter((i) => i.thumb && (i.pin || (!i.
 /** One card per item: the level, the owner's picture next to the one found, two prices, one tick. Reasons and lists are on the item's own page. */
 function rowHtml(row) {
   const r = row.r, own = mine(r), j = row.done ? judge(r, S.hot) : null, sp = j ? special(r, S.hot, row.story) : [], sure = own, l = r && !sure ? closest(r) : [], b = sure && bestOf(r), c = `--c:${color(row.i)}`;
-  const level = !row.done ? `<div class="lv"><i>${row.i + 1}</i><span class="wait">${own ? "กำลังตรวจราคา" : esc(row.state)}</span></div>` : r.errs?.length && !r.lens.length && !own ? `<div class="lv k-none"><i>${row.i + 1}</i>ค้นไม่ได้</div>` : `<div class="lv ${lvClass(row)}"><i>${row.i + 1}</i><b>${levelOf(row)}</b>${baseOf(r) ? `<small>${baseOf(r)}</small>` : ""}</div>`;
+  const level = !row.done ? `<div class="lv"><i>${row.i + 1}</i><span class="wait">${own ? "กำลังตรวจราคา" : esc(row.state)}</span></div>` : r.errs?.length && !r.lens.length && !own ? `<div class="lv k-none"><i>${row.i + 1}</i>ค้นไม่ได้</div>` : `<div class="lv ${lvClass(row)}"><i>${row.i + 1}</i><b>${levelOf(row)}</b>${baseOf(r) || row.old ? `<small>${[baseOf(r), row.old ? "จากตาราง" : ""].filter(Boolean).join(" ")}</small>` : ""}</div>`;
   const shot = (url, pic, cap, cls = "") => `<a class="ph ${cls}" href="${web(url)}" target="_blank" rel="noreferrer noopener">${pic ? `<img src="${web(pic)}" alt="">` : ""}<em>${cap}</em></a>`, first = l[0], one = (x) => `<div class="near${x.m.sold === true ? " real" : x.m.sold === false ? " green" : ""}${x.pin ? " on" : ""}"><a href="${web(x.m.link)}" target="_blank" rel="noreferrer noopener" aria-label="${esc(x.m.title)}"><span class="ph">${x.m.thumb ? `<img src="${web(x.m.thumb)}" alt="">` : ""}</span><b>${isYen(x.m) ? yen(x.m.price) : "แตะดู"}</b><small>${stateL(x.m)}</small>${x.set ? `<small class="pack">ขายรวม</small>` : ""}</a>${row.done ? pinHtml(row, x.m.link, x.m.title) : ""}</div>`;
   const found = b ? shot(b.url, b.thumb, b.pin ? (b.pack ? "คุณเลือก (ขายพ่วง)" : "คุณเลือกตัวนี้") : r.recolor ? "ลายตรง คนละสี" : "ตัวที่เจอ รูปตรง", "yes") : first ? shot(first.m.link, first.m.thumb, "คล้ายที่สุด ยังไม่ยืนยัน", "maybe") : `<div class="ph no">${row.done ? "ไม่เจอรูปที่คล้าย" : ""}</div>`;
   const price = own ? pricesHtml(r) : first ? `<div class="sayp">${isYen(first.m) ? `ตัวที่คล้าย <b class="${first.m.sold === true ? "real" : first.m.sold === false ? "green" : ""}">${yen(first.m.price)}</b> ${thb(first.m.price)}` : "ตัวที่คล้าย ไม่มีราคาบอก แตะรูปเพื่อดู"} <span>${[stateL(first.m), first.set ? "ขายรวมหลายชิ้น" : ""].filter(Boolean).join(" ")}</span></div>` : "";
@@ -392,8 +465,8 @@ function rowHtml(row) {
   const on = row.done && ticked(row);
   return `<tr class="item${row.done ? "" : " soft"}${row.done && j.k === "high" ? " hot" : ""}" data-row="${row.i}" tabindex="0" aria-label="ชิ้นที่ ${row.i + 1}"><td style="${c}">${level}
     <div class="duo"><div class="pic">${row.big || row.thumb ? `<img src="${row.big || row.thumb}" alt="">` : ""}<em>ของคุณ</em></div>${found}</div>
-    ${price}${why.length ? `<div class="sub why">${why.join("<br>")}</div>` : ""}${row.memT ? `<div class="sub">เคยเลือกตัวนี้ไว้ รอบนี้ไม่ใช้โควตา</div>` : ""}${pick}
-    ${row.done ? `<div class="two"><button class="tick${on ? " on" : ""}" data-tick="${row.i}" role="checkbox" aria-checked="${on}" aria-label="เก็บชิ้นที่ ${row.i + 1} ลงตาราง">${on ? "☑ เก็บลงตารางแล้ว" : "☐ เก็บลงตาราง"}</button><button class="more">ดูเพิ่ม ›</button></div>${!on && before(row) ? `<div class="sub">เคยเก็บของแบบนี้ไว้แล้ว</div>` : ""}` : ""}</td></tr>`;
+    ${price}${why.length ? `<div class="sub why">${why.join("<br>")}</div>` : ""}${row.memT ? `<div class="sub">เคยเลือกตัวนี้ไว้ รอบนี้ไม่ใช้โควตา</div>` : ""}${oldHtml(row)}${pick}
+    ${row.done ? `<div class="two"><button class="tick${on ? " on" : ""}" data-tick="${row.i}" role="checkbox" aria-checked="${on}" aria-label="เก็บชิ้นที่ ${row.i + 1} ลงตาราง">${on ? "☑ เก็บลงตารางแล้ว" : "☐ เก็บลงตาราง"}</button><button class="more">ดูเพิ่ม ›</button></div>${!on && !row.old && before(row) ? `<div class="sub">เคยเก็บของแบบนี้ไว้แล้ว</div>` : ""}` : ""}</td></tr>`;
 }
 /** Colour of the level: the same five words get the same colours everywhere. */
 const lvClass = (row) => ({ [LEVEL.high]: "k-high", [LEVEL.low]: "k-low", [LEVEL.dear]: "k-up", [LEVEL.cheap]: "k-down" })[levelOf(row)] || "k-none";
@@ -491,7 +564,7 @@ function itemHtml(row) {
   const range = own && !r.unsure && r.status !== "sale" && r.high > r.low ? `ต่ำสุด ${yen(r.low)} (${thb(r.low)})<br>สูงสุด ${yen(r.high)} (${thb(r.high)})` : "";
   const lensList = [...r.lens].map((m, n) => ({ m, n })).sort((a, b) => siteRank(a.m) - siteRank(b.m) || a.n - b.n);
   return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ตาราง</button><b>ชิ้นที่ ${row.i + 1}</b>${leftHtml()}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
-    ${row.memT ? `<div class="note ok">เคยเลือกตัวนี้ไว้เมื่อ ${dmy(row.memT)} รอบนี้ไม่ใช้โควตา ราคาอัปเดตใหม่แล้ว${row.done && img ? `<button class="icon" data-a="anew">ไม่ใช่ตัวเดิม ค้นใหม่ (ใช้ 1 โควตา)</button>` : ""}</div>` : ""}${row.done ? specialHtml(sp, row) + kindHtml(row, sp.length > 0) : ""}<div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}</div></div>
+    ${row.memT ? `<div class="note ok">เคยเลือกตัวนี้ไว้เมื่อ ${dmy(row.memT)} รอบนี้ไม่ใช้โควตา ราคาอัปเดตใหม่แล้ว${row.done && img ? `<button class="icon" data-a="anew">ไม่ใช่ตัวเดิม ค้นใหม่ (ใช้ 1 โควตา)</button>` : ""}</div>` : ""}${oldHtml(row)}${row.done ? specialHtml(sp, row) + kindHtml(row, sp.length > 0) : ""}<div class="hero"><div class="pic" style="--c:${color(row.i)}">${row.thumb ? `<img src="${row.thumb}" alt="">` : ""}</div><div>${row.done ? priceHtml(r) : `<div class="wait">${esc(row.state)}</div>`}${range ? `<div class="sub">${range}</div>` : ""}</div></div>
     ${row.done ? bareHtml(r) + nextHtml(row) + kinHtml(r) + holdHtml(row) + (phoneLens() && row.thumb ? `<div class="hold"><button data-a="lens">ส่องชิ้นนี้ใน Google Lens บนมือถือ<small>เปิดแอป Google ให้ ไม่เสียโควตา</small></button></div>` : "") + sitesHtml(r) + signalsHtml(r, row.story) + storyHtml(row) + aboutHtml(r) : ""}${own || !L.length ? "" : `<h2>ชื่อคล้าย แต่เป็นคนละชิ้น <small>ไว้ไล่ดูเอง ราคาในส่วนนี้ไม่ใช่ของชิ้นนี้</small></h2>`}<div class="jp">${esc(r.title || "ไม่รู้ว่าคืออะไร")}</div>
     ${r.kinds ? `<div class="note ok">ลายเดียวกันมีขายหลายแบบ: ${Object.entries(r.kinds).map(([k, v]) => `${esc(k)} ${yen(v)}`).join(", ")}</div>` : ""}
     ${r.lines && row.done ? `<h2 id="lines">ของในมือคือรุ่นไหน <small>แตะเลือก ราคาจะเปลี่ยนตาม</small></h2><div class="grid lines">${r.lines.map((l) => `<button class="cell${l.line === (r.picked || (r.choose ? "" : r.line)) ? " on" : ""}" data-line="${esc(l.line)}"><span class="ph"><img src="${web(l.thumb)}" loading="lazy" alt=""></span><b>≈${yen(l.price)}</b><small>${esc(LINE(l.line))}</small></button>`).join("")}</div>` : ""}
@@ -536,21 +609,21 @@ function gestures() {
 }
 
 const DO = {
-  cam: () => pickFile(true), pick: () => pickFile(false), back, settings: () => { note = ""; go("settings"); }, search: searchAll,
+  cam: () => pickFile(true), pick: () => pickFile(false), back, settings: () => { note = ""; go("settings"); known.sync(true); }, search: searchAll,
   lens: async () => { const row = rows[open]; try { const jpg = img && row.b ? await dataUrl(await crop(row.b, 1000)) : row.big || row.thumb; await phoneLens().open({ jpg: jpg.split(",")[1] }); } catch { note = "เปิด Google Lens ไม่ได้ มือถือเครื่องนี้อาจไม่มีแอป Google"; go("item"); } },
   past: () => { note = ""; go("past"); }, kept: () => { note = ""; go("kept"); }, send: () => { sendErr = ""; send(); draw(); }, copy: async () => { note = (await copyTable()) ? `คัดลอก ${kept.length} ชิ้นแล้ว เปิด Google Sheets แตะช่องแรก แล้วกดวาง` : "คัดลอกไม่สำเร็จ ลองอีกครั้ง"; draw(); scrollTo(0, 0); },
   wipe: () => { if (!wipe) { wipe = true; return draw(); } wipe = false; kept = kept.filter((k) => (rows.length && k.scan === scanT) || (S.sheet && !k.sent)); store2(); draw(); },
   add: () => { const s = 0.3 * Math.min(img.width, img.height); boxes.push({ x: (img.width - s) / 2, y: (img.height - s) / 2, w: s, h: s }); sel = boxes.length - 1; note = ""; draw(); },
   solo: () => { if (sel >= 0) { boxes = [boxes[sel]]; sel = 0; draw(); } },
   del: () => { if (sel >= 0) { boxes.splice(sel, 1); sel = -1; draw(); } },
-  save: () => { const v = (id) => root.querySelector(id).value.trim(); if (v("#k")) localStorage.setItem("serpKey", v("#k").replace(/\s/g, "")); if (Number(v("#r")) > 0) localStorage.setItem("rate", v("#r")); if (Number(v("#h")) === HOT) localStorage.removeItem("hot"); else if (Number(v("#h")) > 0) localStorage.setItem("hot", v("#h")); const g = v("#g"); if (g && !sheet.ok(g)) { note = "ลิงก์ Google Sheets ไม่ถูก ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec"; document.activeElement?.blur(); return draw(); } if (g && g !== S.sheet) { localStorage.setItem("sheet", g); kept.forEach((k) => (k.sent = false)); gone = []; sendErr = ""; store2(); } note = ""; quota = null; refreshQuota(); back(); },
-  anew: () => { const row = rows[open]; Object.assign(row, { fresh: true, keep: null, pin: [], packs: {}, memo: "", mem: undefined, memT: 0, no: [], story: null, done: false, r: null, raw: null, state: "กำลังดูว่าคืออะไร…" }); draw(); one(row, scanId).then(() => { save(); refreshQuota(); }); },
+  save: () => { const v = (id) => root.querySelector(id).value.trim(); if (v("#k")) localStorage.setItem("serpKey", v("#k").replace(/\s/g, "")); if (Number(v("#r")) > 0) localStorage.setItem("rate", v("#r")); if (Number(v("#h")) === HOT) localStorage.removeItem("hot"); else if (Number(v("#h")) > 0) localStorage.setItem("hot", v("#h")); const g = v("#g"); if (g && !sheet.ok(g)) { note = "ลิงก์ Google Sheets ไม่ถูก ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec"; document.activeElement?.blur(); return draw(); } if (g && g !== S.sheet) { localStorage.setItem("sheet", g); kept.forEach((k) => (k.sent = false)); gone = []; sendErr = ""; store2(); known.sync(true); } note = ""; quota = null; refreshQuota(); back(); },
+  anew: () => { const row = rows[open]; Object.assign(row, { fresh: true, old: 0, oldPic: "", set: 0, keep: null, pin: [], packs: {}, memo: "", mem: undefined, memT: 0, no: [], story: null, done: false, r: null, raw: null, state: "กำลังดูว่าคืออะไร…" }); draw(); one(row, scanId).then(() => { save(); refreshQuota(); }); },
   again: () => { const row = rows[open], q = root.querySelector("#q").value.trim(); if (!q) return; document.activeElement?.blur(); row.done = false; row.r = null; row.no = []; row.pin = []; row.story = null; row.state = "กำลังหาราคา…"; draw(); one(row, scanId, q).then(save); },
   story: () => { const row = rows[open]; tell(row, scanId).then(() => { save(); refreshQuota(); }); }, cut: () => { cut = !cut; draw(); }, uncut: () => strike([]),
-  retry: async () => { rested(); scanning = true; const me = scanId, again = rows.filter((r) => r.r?.errs?.length); again.forEach((r) => { r.done = false; r.r = null; r.state = "รอคิว…"; }); draw(); await lanes(again, 5, (r) => one(r, me)); if (me === scanId) { scanning = false; draw(); save(); refreshQuota(); } },
+  retry: async () => { rested(); scanning = true; const me = scanId, again = rows.filter((r) => !r.old && r.r?.errs?.length); again.forEach((r) => { r.done = false; r.r = null; r.state = "รอคิว…"; }); draw(); await lanes(again, 5, (r) => one(r, me)); if (me === scanId) { scanning = false; draw(); save(); refreshQuota(); } },
   check: async () => {
     const out = root.querySelector("#chk"), T = [["Mercari", () => mercari.search("フィギュア", "sold", 5).then((l) => l.length)], ["Yahoo Japan", () => yahoo.search("フィギュア", "sold", 5).then((l) => l.length)], ...(S.sheet ? [["Google Sheets", () => sheet.ping(S.sheet)]] : []), ["Google Lens", () => (S.key ? lens.quota(S.key).then((q) => q.left >= 0) : Promise.reject(new Error("ยังไม่ได้ใส่ key")))]];
-    out.innerHTML = T.map(([n], i) => `<div id="t${i}" class="wait">${n}</div>`).join(""); await Promise.all(T.map(async ([n, f], i) => { let t; try { t = (await f()) ? `✓ ${n} ใช้ได้` : `✕ ${n} ไม่มีข้อมูลกลับมา (EMPTY)`; } catch (e) { t = `✕ ${e.message}`; } const el = root.querySelector("#t" + i); if (el) { el.className = ""; el.textContent = t; } }));
+    out.innerHTML = T.map(([n], i) => `<div id="t${i}" class="wait">${n}</div>`).join(""); await Promise.all(T.map(async ([n, f], i) => { let t; try { const got = await f(); t = got ? `✓ ${n} ใช้ได้${got.name ? ` (${got.name})` : ""}` : `✕ ${n} ไม่มีข้อมูลกลับมา (EMPTY)`; } catch (e) { t = `✕ ${e.message}`; } const el = root.querySelector("#t" + i); if (el) { el.className = ""; el.textContent = t; } }));
   },
 };
 const pinned = (row, r) => { if (!row.pin?.length) return r; row.raw = r; return pin(r, row.pin, row.packs); };
@@ -573,9 +646,10 @@ export async function start(e) {
     const old = ev.target.closest("[data-past]"); if (old) return past.show(Number(old.dataset.past));
     const pn = ev.target.closest("[data-pin]"); if (pn) return point(rows[pn.dataset.of ?? open], pn.dataset.pin);
     const pk = ev.target.closest("[data-pack]"); if (pk) { const row = rows[pk.dataset.of], u = pk.dataset.pack; row.packs = { ...row.packs, [u]: pk.getAttribute("aria-checked") !== "true" }; row.r = pinned(row, unpinned(row)); draw(); picks.keep(row); return save(); }
+    const an = ev.target.closest("[data-anew]"); if (an) { open = Number(an.dataset.anew); return DO.anew(); }
     const tk = ev.target.closest("[data-tick]"), dr = ev.target.closest("[data-drop]"); if (tk) { const row = rows[tk.dataset.tick]; row.tick = !ticked(row); row.saw = false; if (row.tick && byApp(row)) delete row.tick; save(); return draw(); }
     const sw = ev.target.closest("[data-saw]"); if (sw) { const row = rows[sw.dataset.saw]; row.saw = !row.saw; save(); return draw(); }
-    if (dr) { const id = dr.dataset.drop, row = rows.find((r) => idOf(r) === id); if (row) row.tick = false; kept = kept.filter((k) => k.id !== id); gone.push(id); store2(); if (row) save(); return draw(); }
+    if (dr) { const id = dr.dataset.drop, row = rows.find((r) => idOf(r) === id); if (row) row.tick = false; kept = kept.filter((k) => k.id !== id); gone.push(id); known.forget(id); store2(); if (row) save(); return draw(); }
     if (ev.target.closest("a")) return; // opens a post, not the row under it
     const ln = ev.target.closest("[data-line]"), to = ev.target.closest("[data-src]"); if (ln) { rows[open].r = pickLine(rows[open].r, ln.dataset.line); draw(); save(); return scrollTo(0, 0); }
     if (to) jump = to.dataset.src; if (to && screen === "item") return draw();
@@ -591,5 +665,5 @@ export async function start(e) {
   // an app left open for days still gets its fixes: coming back to the empty first screen starts it afresh, and that looks for a newer copy
   const born = Date.now(); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - born > 10 * 60e3 && window.wawaIdle()) location.reload(); });
   if (!restore()) screen = S.key ? "home" : "settings"; root.innerHTML = VIEW[screen]();
-  past.load(); picks.load(); refreshQuota(); setTimeout(() => [640, 384].forEach((size, n) => workers().all[n].call("load", { size }).catch(() => {})), 300); // model ready before the first photo
+  past.load(); picks.load(); refreshQuota(); known.loaded = known.load(); known.loaded.then(() => known.old()).then(() => known.sync(true)); setTimeout(() => [640, 384].forEach((size, n) => workers().all[n].call("load", { size }).catch(() => {})), 300); // model ready before the first photo
 }
