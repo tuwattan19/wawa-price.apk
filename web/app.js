@@ -13,7 +13,7 @@ const HOT = 2000; // the first versions wrote their own 3,000 whenever the setti
 if (!localStorage.getItem("hot2")) { if (localStorage.getItem("hot") === "3000") localStorage.removeItem("hot"); localStorage.setItem("hot2", "1"); }
 const yen = (n) => `¥${Math.round(n).toLocaleString("en-US")}`, thb = (n) => `฿${Math.round(n * S.rate).toLocaleString("en-US")}`;
 
-let env, root, img = null, boxes = [], spare = [], codes = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, scanning = false, note = "", detecting = false, cut = false, scanT = 0, wipe = false;
+let env, root, img = null, boxes = [], spare = [], codes = [], sel = -1, rows = [], sort = { by: "price", dir: -1 }, screen = "home", open = -1, quota = null, scanId = 0, scanning = false, note = "", shot = "", detecting = false, cut = false, scanT = 0, wipe = false;
 
 // ---------- background workers: one finds items, the others compare pictures
 function pool(n) {
@@ -47,13 +47,13 @@ async function findItems() {
 }
 async function openPhoto(file) {
   if (!file) return; const me = ++scanId; note = ""; sel = -1; boxes = []; spare = []; codes = []; rows = []; let looking, reading = [];
+  if (shot) URL.revokeObjectURL(shot); shot = URL.createObjectURL(file); img = null; detecting = true; go("photo"); // the photo itself is on screen at once; making it ready takes a phone a second or more
   try {
     // shrink once: phone photos are 12+ megapixels, and 2000 px keeps every item sharp enough for Lens
     const full = await createImageBitmap(file, { imageOrientation: "from-image" }), s = Math.min(1, 2000 / Math.max(full.width, full.height)), c = document.createElement("canvas");
-    c.width = Math.round(full.width * s); c.height = Math.round(full.height * s); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); reading = readCodes(full).catch(() => []); reading.then(() => full.close()); img = c; looking = findItems(); looking.catch(() => {}); // starts while the picture for the screen is still being made
-    img.url = URL.createObjectURL(await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85)));
-  } catch { note = "เปิดรูปนี้ไม่ได้ ลองรูปอื่น (PHOTO)"; return go("home"); }
-  detecting = true; go("photo"); known.sync(true); // what another phone put in the table a moment ago counts too
+    c.width = Math.round(full.width * s); c.height = Math.round(full.height * s); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); if (me !== scanId) return full.close(); c.url = shot; reading = readCodes(full).catch(() => []); reading.then(() => full.close()); img = c; looking = findItems(); looking.catch(() => {}); // starts while the picture for the screen is still being made
+  } catch { if (me !== scanId) return; detecting = false; shot = ""; note = "เปิดรูปนี้ไม่ได้ ลองรูปอื่น (PHOTO)"; return go("home"); }
+  draw(); known.sync(true); // what another phone put in the table a moment ago counts too
   try {
     const found = await Promise.race([looking, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 60000))]);
     if (me !== scanId) return; const mine = boxes; // boxes drawn by hand while waiting stay
@@ -358,6 +358,7 @@ const VIEW = {
     <div class="home"><div class="grow"><h1>ถ่ายของหลายชิ้น<br>แล้วดูราคาทีเดียว</h1><p>วางของให้เห็นเต็มชิ้น ไม่ทับกัน<br>แอปข้ามไม้บรรทัดกับป้ายชื่อให้เอง</p><p><b>มีกล่องหรือซอง?</b> ถ่ายด้านที่มีบาร์โค้ด ผลจะตรงกว่า</p></div>
     <button class="big" data-a="cam">ถ่ายรูป</button><button class="big alt" data-a="pick">เลือกรูปในเครื่อง</button>${past.list.length ? `<button class="big alt" data-a="past">ผลที่ส่องไว้แล้ว <small>เปิดดูซ้ำได้ ไม่เสียโควตา</small></button>` : ""}${kept.length ? keptBtn() : ""}<div class="quota">${quotaText() || "&nbsp;"}</div></div></div>`,
   photo: () => {
+    if (!img) return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>กำลังหาชิ้นของ…</b>${leftHtml()}</div><div class="stage"><img src="${shot}" alt="รูปที่ถ่าย" style="max-width:100%;max-height:${innerHeight - 330}px;display:block;margin:auto"></div><div class="foot"><div class="hint"><span class="wait">รอสักครู่</span></div></div></div>`;
     const k = fit(innerWidth - 12, innerHeight - 330), n = boxes.length;
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>${detecting ? "กำลังหาชิ้นของ…" : `เจอ ${n} ชิ้น`}</b>${leftHtml()}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
     <div class="stage"><div class="photo" id="edit" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" draggable="false" width="${img.width * k}" height="${img.height * k}">${spare.map((b, i) => ({ b, i })).sort((p, q) => q.b.w * q.b.h - p.b.w * p.b.h).map(({ b, i }) => `<div class="ghost" data-g="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px"></div>`).join("")}${boxHtml(boxes, k, true)}</div></div>
@@ -594,7 +595,7 @@ function itemHtml(row) {
     ${row.done && img ? `<details><summary>แก้คำค้นเอง (ไม่จำเป็น ไม่เสียโควตา)</summary><input class="field" id="q" value="${esc(q)}"><button class="icon" data-a="again" style="width:100%">ค้นใหม่ด้วยคำนี้</button></details>` : `<div style="height:40px"></div>`}</div>`;
 }
 let queued = false, held = false, jump = "";
-function draw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (held || (screen === "item" && ["q", "memo"].includes(document.activeElement?.id)) || (["settings"].includes(screen) && root.querySelector(".set") && document.activeElement?.tagName === "INPUT")) return; const y = scrollY, keep = screen === "table" && y > 0 && [...root.querySelectorAll("tr.item")].find((e) => e.getBoundingClientRect().bottom > 130), at = keep && keep.getBoundingClientRect().top, d = root.querySelector("details")?.open; if (screen === "photo" && !img) screen = "home"; root.innerHTML = VIEW[screen](); if (d && root.querySelector("details")) root.querySelector("details").open = true; if (screen === "table" || screen === "item") scrollTo(0, y); if (keep && screen === "table") { const el = root.querySelector(`[data-row="${keep.dataset.row}"]`); if (el) scrollBy(0, el.getBoundingClientRect().top - at); } if (jump && screen === "item") { const el = root.querySelector(jump); jump = ""; el?.scrollIntoView(); } watchPrices(); }); }
+function draw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (held || (screen === "item" && ["q", "memo"].includes(document.activeElement?.id)) || (["settings"].includes(screen) && root.querySelector(".set") && document.activeElement?.tagName === "INPUT")) return; const y = scrollY, keep = screen === "table" && y > 0 && [...root.querySelectorAll("tr.item")].find((e) => e.getBoundingClientRect().bottom > 130), at = keep && keep.getBoundingClientRect().top, d = root.querySelector("details")?.open; if (screen === "photo" && !img && !detecting) screen = "home"; root.innerHTML = VIEW[screen](); if (d && root.querySelector("details")) root.querySelector("details").open = true; if (screen === "table" || screen === "item") scrollTo(0, y); if (keep && screen === "table") { const el = root.querySelector(`[data-row="${keep.dataset.row}"]`); if (el) scrollBy(0, el.getBoundingClientRect().top - at); } if (jump && screen === "item") { const el = root.querySelector(jump); jump = ""; el?.scrollIntoView(); } watchPrices(); }); }
 
 // ---------- touching the boxes
 let g = null;
