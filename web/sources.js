@@ -194,6 +194,9 @@ export const photo = (url, ms = 9000) => once(url, () => pGate(async () => {
   try { return await Promise.race([fetch(url).then((r) => (r.ok ? r.blob() : null)), new Promise((r) => setTimeout(() => r(null), ms))]); } catch { return null; }
 }));
 
+/** The seller's own full-size pictures of a listing, first ones first: the small one of the search results is 240 px wide, too coarse for a badge on a table. */
+export const large = (i) => /static\.mercdn\.net\/thumb\//.test(i.thumb) ? [1, 2].map((n) => `https://static.mercdn.net/item/detail/webp/photos/${i.id}_${n}.jpg`) : /[?&]w=300&h=300/.test(i.thumb) ? [i.thumb.replace("w=300&h=300", "w=900&h=900")] : /img\.fril\.jp\/img\/\d+\/m\//.test(i.thumb) ? [i.thumb.replace("/m/", "/l/")] : /auctions\.c\.yimg\.jp/.test(i.thumb) ? [i.thumb] : [];
+
 // ---------------------------------------------------------------- any other shop Lens points at: the price its own page states
 const num = (v) => { const n = Number(String(v ?? "").normalize("NFKC").replace(/[^\d.]/g, "")); return n > 0 && n < 1e8 ? n : 0; };
 const plain = (s) => s.replace(/&quot;|&#34;/g, '"').replace(/&yen;|&#165;|&#xa5;|￥/gi, "¥").replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&");

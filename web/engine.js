@@ -1,6 +1,6 @@
 // One crop in, one table row out. Picture search says what it is; listing photos are then compared with the crop,
 // so a price is called "real" only when the sold listing shows the same item.
-import { mercari, yahoo, rakuma, lens, photo, gone, shopPrice } from "./sources.js";
+import { mercari, yahoo, rakuma, lens, photo, large, gone, shopPrice } from "./sources.js";
 import { norm, keyword, isLot, isDeal, isMixed, median, itemType, typeOf, lineOf, textMatch, kindVote, isVague, isType } from "./match.js";
 
 /** Measured on 16 real items against 1,500 listing photos: unrelated items share at most 5 points; a sister item with the
@@ -122,6 +122,12 @@ export async function lookup(job) {
     all.push(...matches.filter((m) => m.thumb && m.pts === undefined && shopOf(m) && shopOf(m) !== "Mercari" && ![...pool.values()].some((i) => i.url === m.link)).slice(0, 12).map((i) => ({ i })));
     let at = 0; const lane = async () => { while (at < all.length) { await check(all[at++].i); if (job.onPart && at % 12 === 0) job.onPart(done()); if (at === Math.ceil(all.length * 0.6)) more(); } };
     await Promise.all(Array.from({ length: 6 }, lane));
+    // nothing is this very item: the seller's full-size pictures of the likeliest listings, where a small thing can be told
+    const now = verdict([...pool.values()], kw, matches);
+    if (job.cmp.closer && !bar && !/real|sale/.test(now.status)) {
+      step("กำลังดูรูปใหญ่…"); const kind = kindVote(matches), told = new Set(now.list.map((i) => i.url)), l = ranked.map((x) => x.i).filter((i) => !kind || !typeOf(i.name) || typeOf(i.name) === kind).sort((a, b) => told.has(b.url) - told.has(a.url)).slice(0, 36).flatMap((i) => large(i).map((u) => ({ i, u }))); let n = 0;
+      await Promise.all(Array.from({ length: 6 }, async () => { while (n < l.length) { const { i, u } = l[n++]; if (i.pts >= 28) continue; const b = await photo(u); if (b?.size > 2000) try { const c = await job.cmp.closer(ref, b); if (c && c.n > i.pts && (isSame({ pts: c.n, cover: c.cover }) || c.n >= 8)) Object.assign(i, { pts: c.n, cover: c.cover, area: c.area, hue: otherHue(c) }); } catch { /* the small one has spoken */ } } }));
+    }
     // shops showing this very picture: read what they ask for it
     const ask = matches.filter((m) => m.same && !isYen(m) && shopPage(m)).slice(0, 5); await Promise.all(ask.map(async (m) => { m.ask = await shopPrice(m.link); if (m.ask.price) Object.assign(m, { price: m.ask.price, cur: "¥", priceText: "", sold: m.sold ?? m.ask.sold }); }));
     more(); if (second) {

@@ -1,5 +1,5 @@
 // Heavy work off the screen thread: finding the items in a photo, and comparing listing photos with a crop.
-import { features, look, barcodes, sign, unsign, hint, twins, shade } from "./feat.js";
+import { features, look, closer, barcodes, sign, unsign, hint, twins, shade } from "./feat.js";
 let sess, ort, base;
 async function model() {
   if (sess) return sess;
@@ -7,7 +7,7 @@ async function model() {
   ort.env.wasm.wasmPaths = base + "vendor/"; ort.env.wasm.numThreads = 1; ort.env.logLevel = "error";
   return (sess = await ort.InferenceSession.create(base + "vendor/seg.onnx", { executionProviders: ["wasm"] }));
 }
-const pixels = (bmp, w, h) => { const c = new OffscreenCanvas(w, h), x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, w, h); return x.getImageData(0, 0, w, h).data; };
+const pixels = (bmp, w, h, x0 = 0, y0 = 0, W = bmp.width, H = bmp.height) => { const c = new OffscreenCanvas(w, h), x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(bmp, x0, y0, W, H, 0, 0, w, h); return x.getImageData(0, 0, w, h).data; };
 
 // ---------- find items. Boxes are fractions of the photo: [x0,y0,x1,y1,conf]
 const ar = (b) => (b[2] - b[0]) * (b[3] - b[1]);
@@ -96,8 +96,8 @@ export function choose(all, W, H, px) { // px = RGBA of the photo at W x H
 }
 
 // ---------- compare pictures
-async function feat(bmp, side) {
-  const s = side / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s), d = pixels(bmp, w, h), g = new Float32Array(w * h);
+async function feat(bmp, side, p = { x: 0, y: 0, w: 1, h: 1 }) {
+  const W = p.w * bmp.width, H = p.h * bmp.height, s = side / Math.max(W, H), w = Math.round(W * s), h = Math.round(H * s), d = pixels(bmp, w, h, p.x * bmp.width, p.y * bmp.height, W, H), g = new Float32Array(w * h);
   for (let i = 0; i < g.length; i++) g[i] = d[4 * i] * 0.299 + d[4 * i + 1] * 0.587 + d[4 * i + 2] * 0.114;
   const f = features(g, w, h); f.rgb = d; return f;
 }
@@ -112,6 +112,7 @@ const ops = {
   },
   async codes({ bmp }) { const W = bmp.width, H = bmp.height, d = pixels(bmp, W, H), g = new Uint8Array(W * H); bmp.close(); for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 151 + d[i * 4 + 2] * 28) >> 8; return barcodes(g, W, H).map((c) => ({ code: c.code, x: c.x / W, y: c.y / H, w: c.w / W })); },
   async ref({ key, blob }) { const bmp = await createImageBitmap(blob); refs.set(key, { a: await feat(bmp, 420), b: await feat(bmp, 320) }); bmp.close(); },
+  async closer({ key, blob }) { const r = refs.get(key); if (!r) return null; const bmp = await createImageBitmap(blob), c = await closer(r, (side, part) => feat(bmp, side, part)); bmp.close(); return c; },
   async same({ key, blob }) { const r = refs.get(key); if (!r) return null; const bmp = await createImageBitmap(blob), c = await look(r, (side) => feat(bmp, side)); bmp.close(); return c; },
   async drop({ key }) { refs.delete(key); },
   // the owner's table: this worker's share of the fingerprints, looked through in two steps, a quick one over all and a real one over the most likely

@@ -104,6 +104,21 @@ export async function look(ref, make) {
   const q = compare(ref.a, await make(240)); if (q.n < 4) return q; const ok = (c) => c.n >= 8 && c.cover >= 0.44, c = compare(ref.a, await make(420)); if (ok(c)) return c;
   const d = compare(ref.b, await make(320)); return ok(d) || d.n > c.n ? d : c;
 }
+/** look() for a seller's full-size picture, where the thing may lie small in a wide view: when the whole view leaves doubt, the part it seems to be in is
+ *  looked at again enlarged, else the middle. make(side, part) with part = {x, y, w, h} as shares of the picture. */
+export async function closer(ref, make) {
+  const ok = (c) => c.n >= 8 && c.cover >= 0.44, whole = { x: 0, y: 0, w: 1, h: 1 }; let best = { n: 0, cover: 0, area: 0 };
+  const see = async (part) => {
+    for (const [a, side] of [[ref.a, 420], [ref.b, 320]]) {
+      const b = await make(side, part), c = compare(a, b); if (c.n > best.n || ok(c)) best = c; if (ok(c)) return null;
+      if (c.n >= 6 && c.M) { const M = c.M, at = [[0, 0], [a.w, 0], [0, a.h], [a.w, a.h]].map(([x, y]) => [part.x + (part.w * (M[0] * x + M[1] * y + M[2])) / b.w, part.y + (part.h * (M[3] * x + M[4] * y + M[5])) / b.h]), X = at.map((p) => p[0]), Y = at.map((p) => p[1]), pw = (Math.max(...X) - Math.min(...X)) * 0.08, ph = (Math.max(...Y) - Math.min(...Y)) * 0.08;
+        const x = Math.max(0, Math.min(...X) - pw), y = Math.max(0, Math.min(...Y) - ph), w = Math.min(1, Math.max(...X) + pw) - x, h = Math.min(1, Math.max(...Y) + ph) - y; if (w > 0.05 && h > 0.05 && w * h < 0.7 * part.w * part.h) return { x, y, w, h }; }
+    }
+    return undefined;
+  };
+  let next = await see(whole); if (next === undefined) next = await see({ x: 0.2, y: 0.2, w: 0.6, h: 0.6 }); if (next) await see(next);
+  return best;
+}
 export const inliers = (a, b) => compare(a, b).n;
 export function compare(a, b) {
   const none = { n: 0, cover: 0, area: 0 }; if (a.n < 6 || b.n < 6) return none;

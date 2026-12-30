@@ -23,7 +23,7 @@ function pool(n) {
   return { all, one: () => all.reduce((a, b) => (b.busy < a.busy ? b : a)) };
 }
 let W; const workers = () => (W ||= pool(Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))));
-const cmp = { ref: (key, blob) => Promise.all(workers().all.map((w) => w.call("ref", { key, blob }))), same: (key, blob) => workers().one().call("same", { key, blob }), drop: (key) => workers().all.forEach((w) => w.call("drop", { key }).catch(() => {})) };
+const cmp = { ref: (key, blob) => Promise.all(workers().all.map((w) => w.call("ref", { key, blob }))), same: (key, blob) => workers().one().call("same", { key, blob }), closer: (key, blob) => workers().one().call("closer", { key, blob }), drop: (key) => workers().all.forEach((w) => w.call("drop", { key }).catch(() => {})) };
 
 // ---------- pictures
 const crop = (b, side, q = 0.88) => new Promise((ok, no) => {
