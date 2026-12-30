@@ -53,7 +53,7 @@ async function openPhoto(file) {
     c.width = Math.round(full.width * s); c.height = Math.round(full.height * s); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); reading = readCodes(full).catch(() => []); reading.then(() => full.close()); img = c; looking = findItems(); looking.catch(() => {}); // starts while the picture for the screen is still being made
     img.url = URL.createObjectURL(await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85)));
   } catch { note = "เปิดรูปนี้ไม่ได้ ลองรูปอื่น (PHOTO)"; return go("home"); }
-  detecting = true; go("photo"); known.sync();
+  detecting = true; go("photo"); known.sync(true); // what another phone put in the table a moment ago counts too
   try {
     const found = await Promise.race([looking, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 60000))]);
     if (me !== scanId) return; const mine = boxes; // boxes drawn by hand while waiting stay
@@ -129,10 +129,10 @@ const HEAD = ["รูป", "วันที่", "ของแบบไหน", 
 const LOOKS = 2, LOOK = { headFill: "#eeeeee", freeze: 1, rowHeight: 100, hide: MID, width: { "รูป": 110, "วันที่": 62, "ของแบบไหน": 110, "ระดับ": 130, "เก็บเพราะอะไร": 280, "ช่วงราคา ¥": 100, "ขายแล้ว กี่ชิ้น": 110, "ยังขายอยู่ ถูกสุด ¥": 85, "ยังขายอยู่ กี่ชิ้น": 70, "หลักฐาน": 100, "ส่องซ้ำไหม": 90, "ราคาที่ตั้งขายจริง": 110, "ประกาศ 1": 150, "ประกาศ 2": 150, "ประกาศ 3": 150, "สภาพตามประกาศ": 150, "ประวัติ": 160, "ชื่อสินค้า": 260, "ราคากลาง ¥ (฿)": 90, "ลิงก์สำหรับมือถือ": 180 }, format: { "ราคาที่ตั้งขายจริง": "#,##0" }, bold: ["ระดับ"], align: { "วันที่": "center", "ระดับ": "center", "ยังขายอยู่ กี่ชิ้น": "center" } };
 const dayId = (t) => "day-" + new Date(t).toLocaleDateString("sv-SE"), band = (t) => ({ id: dayId(t), band: "ส่องวันที่ " + dmy(t), fill: "#dddddd", cells: { "วันที่": "ส่องวันที่ " + dmy(t) } }); // cells: for a sheet still on the first script
 let kept = load("kept"), gone = load("gone"), sending = false, sendErr = "", full = false, later;
-const idOf = (row) => `${scanT.toString(36)}-${row.i + 1}`;
-const before = (row) => { const r = row.r || {}, who = faces(r); return kept.find((k) => k.scan !== scanT && (alike(k.who, who) || (k.q && k.q === r.query && mine(r) && !storyless(r)))); };
+const idOf = (row, t = scanT) => `${t.toString(36)}-${row.i + 1}`;
+const before = (row, t = scanT) => { const r = row.r || {}, who = faces(r); return kept.find((k) => k.scan !== t && (alike(k.who, who) || (k.q && k.q === r.query && mine(r) && !storyless(r)))); };
 /** Everything looked up is kept (27 Dec 2026), so the same thing costs no search next time. Not what is in the table already, nor a search that failed; the owner's own tap always wins. */
-const byApp = (row) => row.done && !scanning && !row.old && !(row.r.errs?.length && !row.r.lens.length && !mine(row.r)), ticked = (row) => row.tick ?? byApp(row);
+const byApp = (row) => row.done && !row.old && !(row.r.errs?.length && !row.r.lens.length && !mine(row.r)), ticked = (row) => row.tick ?? byApp(row);
 /** The level as the table keeps it: an unsettled item always says which way it points, or that nothing tells. */
 function levelOf(row) {
   const r = row.r, j = judge(r, S.hot);
@@ -158,27 +158,28 @@ function thingOf(r) {
   return own && t ? t : "ไม่แน่ใจ";
 }
 const plain = (s) => String(s ?? "").replace(/[\t\r]+/g, " ").replace(/^(?=[=+\-@])/, "'"); // a listing title must never run as a formula
-function cellsOf(row) {
+function cellsOf(row, at = scanT) {
   const r = row.r, own = mine(r), j = judge(r, S.hot), sp = special(r, S.hot, row.story), t = row.story, q = encodeURIComponent(r.query || r.title || "");
   const all = own ? r.list.filter((i) => !i.lot && !i.other && (near(i) < 1 || i.used)).sort((a, b) => near(a) - near(b)) : [], best = all.filter((i) => near(i) === near(all[0])), off = (i) => Math.abs(i.price - (r.price || i.price));
   const past = best.some((i) => i.sold) ? best.filter((i) => i.sold) : all.filter((i) => i.used && i.sold), show = [...past.sort((a, b) => boxed(a) - boxed(b) || off(a) - off(b)).slice(0, 2), ...all.filter((i) => !i.sold && i.url === r.sale?.url)];
   const only = own ? r.list.filter((i) => i.price && !i.lot && !i.other && (i.sure || i.look) && !(i.pack && !r.pack) && (!i.recolor || r.recolor)) : [], went = only.filter((i) => i.sold).sort((a, b) => a.price - b.price), now = only.filter((i) => !i.sold), span = (p) => (p.length ? (p[0] < p[p.length - 1] ? `${yen(p[0])} ถึง ${yen(p[p.length - 1])}` : yen(p[0])) : ""), low = now.reduce((a, b) => (!a || b.price < a.price ? b : a), null), marks = {}; best.slice(0, 40).forEach((i) => stateOf(i).forEach(([w]) => (marks[w] = (marks[w] || 0) + 1)));
   // who took it and why comes first, then what the app saw at that moment; advice meant for the screen is left out
-  const byHand = row.tick !== undefined || !!row.saw, again = before(row), odd = [...sp.map((x) => SPECIAL[x.k](x)[1]), r.errs?.length && j.by !== "lack" ? "ข้อมูลบางเว็บยังไม่ครบ" : ""].filter(Boolean);
+  const byHand = row.tick !== undefined || !!row.saw, again = before(row, at), odd = [...sp.map((x) => SPECIAL[x.k](x)[1]), r.errs?.length && j.by !== "lack" ? "ข้อมูลบางเว็บยังไม่ครบ" : ""].filter(Boolean);
   const reason = [!byHand ? (j.k === "high" ? "แอปเก็บให้ เพราะราคาสูง" : "แอปเก็บให้อัตโนมัติ") : row.saw ? "ส่องเองแล้วเจอราคาสูง" : "ส่องเองแล้วตัดสินใจเอามา", ...new Set([(byHand ? "ตอนส่องแอปบอกว่า " : "") + factOf(r), ...odd, row.pin?.length && row.memo && `โน้ต: ${plain(row.memo)}`, row.old ? `ราคาจากตารางที่ส่องไว้เมื่อ ${dmy(row.old)}` : again && `เคยเก็บของแบบเดียวกันไว้แล้วเมื่อ ${dmy(again.t)}`].filter(Boolean))].join("\n");
   const link = (i) => i && { u: i.url, t: `${i.sold ? "ขายแล้ว" : "ยังขายอยู่"} ${yen(i.price)}${when(i) ? ` ${when(i)}` : ""} ${SRC[i.src] || siteName({ site: i.site || "", link: i.url })}${i.pack ? " ขายรวมหลายชิ้น" : ""}${stateOf(i).map(([w]) => " " + w).join("")}` }, by = own ? show.map(link) : closest(r).map(({ m, set, pin }) => ({ u: m.link, t: `${pin ? "ตัวที่เลือกเอง" : "หน้าตาคล้าย"} ${[isYen(m) ? yen(m.price) : "", stateL(m), set ? "ขายรวมหลายชิ้น" : "", siteName(m)].filter(Boolean).join(" ")}` }));
-  return { "วันที่": `${new Date(scanT).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short" })}\n${new Date(scanT).toTimeString().slice(0, 5)}`, "ของแบบไหน": thingOf(r), "ระดับ": levelOf(row) + (baseOf(r) ? ` (${baseOf(r)})` : ""), "เก็บเพราะอะไร": reason, "หลักฐาน": !own ? "ไม่เจอตัวตรง" : { pin: "เลือกเองจากรูป", line: "เลือกรุ่นเอง", }[r.from] || (r.recolor ? "ลายตรง คนละสี" : "รูปตรง"),
+  return { "วันที่": `${new Date(at).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short" })}\n${new Date(at).toTimeString().slice(0, 5)}`, "ของแบบไหน": thingOf(r), "ระดับ": levelOf(row) + (baseOf(r) ? ` (${baseOf(r)})` : ""), "เก็บเพราะอะไร": reason, "หลักฐาน": !own ? "ไม่เจอตัวตรง" : { pin: "เลือกเองจากรูป", line: "เลือกรุ่นเอง", }[r.from] || (r.recolor ? "ลายตรง คนละสี" : "รูปตรง"),
     "ช่วงราคา ¥": span(only.map((i) => i.price).sort((a, b) => a - b)) + (r.pack ? " (ขายรวม)" : ""), "ขายแล้ว กี่ชิ้น": !own ? "" : !went.length ? "ไม่พบ" : `${went.length} ชิ้น\n${went.length > 3 ? span(went.map((i) => i.price)) : went.map((i) => yen(i.price) + (when(i) ? ` (${when(i)})` : "")).join("\n")}`, "ยังขายอยู่ กี่ชิ้น": own ? now.length : "", "ยังขายอยู่ ถูกสุด ¥": low ? { u: low.url, t: yen(low.price) } : own ? "ไม่พบ" : "", "ราคากลาง ¥ (฿)": own ? `${yen(r.price)} (${thb(r.price)})` : "", "ลิงก์สำหรับมือถือ": by[0]?.u || "", "สภาพตามประกาศ": Object.entries(marks).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "), "ส่องซ้ำไหม": byHand ? "ส่องเองแล้ว" : odd.length || !/high|low/.test(j.k) ? "ควรส่องซ้ำ" : "ไม่จำเป็น",
     "ประวัติ": t?.no === "err" ? "ค้นไม่สำเร็จ" : storyless(r) && !t?.facts ? (r.query ? "ค้นไม่ได้ รู้แค่ชื่อกว้างๆ" : "ค้นไม่ได้ ไม่รู้ชื่อสินค้า") : !t || t.no ? "ไม่ได้ค้น" : `${t.pages?.length || t.facts?.length ? "พบ: " : ""}${[{ few: "ลิมิเต็ด มีจำนวนจำกัด", many: "ไม่ใช่ของจำนวนจำกัด", both: "มีส่วนที่จำกัด แต่ก็มีขายทั่วไป" }[t.side], ...(t.facts || []).map((f) => TELL[f.k])].filter(Boolean).join(", ") || `${t.pages?.length ? "ผู้ผลิตหรือร้านไม่ได้บอกว่ามีจำกัด" : "ไม่พบ"}${r.about?.includes("limited") ? " แต่ผู้ขายเขียนว่าเป็นลิมิเต็ด" : ""}`}`, "ชื่อสินค้า": plain(r.title || r.query).replace(/\n+/g, " ") || "ไม่รู้ว่าคืออะไร",
     "ส่องใน Mercari": q && { u: `https://jp.mercari.com/search?keyword=${q}`, t: "เปิด Mercari" }, "ส่องใน Yahoo": q && { u: `https://auctions.yahoo.co.jp/search/search?p=${q}`, t: "เปิด Yahoo" }, "ประกาศ 1": by[0] || "", "ประกาศ 2": by[1] || "", "ประกาศ 3": by[2] || "" };
 }
+const lineFor = (row, id, t, cells) => ({ id, scan: t, t, pic: row.mini || row.thumb, who: faces(row.r), q: row.r.query, price: (mine(row.r) && row.r.price) || null, cells, sent: false });
 /** Brings the table in line with the ticks. Called whenever a result settles or a tick changes. */
 function keep() {
   for (const row of rows) {
     if (!row.done || !row.r) continue; const id = idOf(row), at = kept.findIndex((k) => k.id === id);
     if (!ticked(row)) { if (at >= 0) { kept.splice(at, 1); gone.push(id); known.forget(id); } continue; }
     const cells = cellsOf(row), old = kept[at], same = old && JSON.stringify(old.cells) === JSON.stringify(cells);
-    if (!same) { const k = { id, scan: scanT, t: scanT, pic: row.mini || row.thumb, who: faces(row.r), q: row.r.query, price: (mine(row.r) && row.r.price) || null, cells, sent: false }; if (at >= 0) kept[at] = k; else kept.push(k); gone = gone.filter((g) => g !== id); }
+    if (!same) { const k = lineFor(row, id, scanT, cells); if (at >= 0) kept[at] = k; else kept.push(k); gone = gone.filter((g) => g !== id); }
     known.put(row, id, row.old || scanT).catch(() => {});
   }
   store2();
@@ -308,8 +309,25 @@ const PAST = 30, past = {
   async load() { try { this.list = ((await this.run("readonly", (s) => s.getAll())) || []).sort((a, b) => b.id - a.id).map(this.brief); if (screen === "home") draw(); } catch { /* no storage: the app works without the past */ } },
   async put(x) { this.list = [this.brief(x), ...this.list.filter((y) => y.id !== x.id)].sort((a, b) => b.id - a.id); const old = this.list.splice(PAST); try { await this.run("readwrite", (s) => { s.put(x); old.forEach((y) => s.delete(y.id)); }); } catch { /* full or not there */ } },
   async show(id) { let x; try { x = await this.run("readonly", (s) => s.get(id)); } catch { /* told below */ } if (!x) { note = "เปิดผลเก่าไม่ได้"; return draw(); }
-    scanId++; scanning = false; img = null; boxes = []; scanT = x.id; rows = x.rows; rows.forEach((r) => { if (!kept.some((k) => k.id === idOf(r))) r.tick = false; }); sort = { by: "price", dir: -1 }; note = ""; fromPast = true; go("table"); rows.forEach((r) => fill(r, () => rows.includes(r))); },
+    scanId++; scanning = false; img = null; boxes = []; scanT = x.id; rows = x.rows; rows.forEach((r) => { if (!kept.some((k) => k.id === idOf(r))) r.tick = false; else if (r.tick === false) delete r.tick; }); sort = { by: "price", dir: -1 }; note = ""; fromPast = true; go("table"); rows.forEach((r) => fill(r, () => rows.includes(r))); },
+  /** Scans from before everything was kept (30 Dec 2026): what they matched exactly goes to the table once, without a search. A dear one with its tick off was taken out by hand (the app ticked those by itself) and stays out. */
+  async late() {
+    if (localStorage.getItem("late")) return; await known.sync(true); let all; try { all = await this.run("readonly", (s) => s.getAll()); } catch { return; }
+    for (const x of (all || []).filter((x) => x.id < ALLKEPT).sort((a, b) => a.id - b.id)) {
+      let seen = false;
+      for (const row of x.rows) {
+        const id = idOf(row, x.id); if (!row.r || row.old || !row.big || kept.some((k) => k.id === id) || baseOf(row.r) !== "ตัวตรง" || (row.tick === false && judge(row.r, S.hot).k === "high")) continue;
+        const small = await (await fetch(row.big)).blob(); let hit = null; try { row.sig = await workers().one().call("sign", { blob: small }); hit = await known.find(row.sig, small); } catch { /* put in as a new one */ }
+        if (rows.length || screen === "photo") return; // the owner is at work: the rest at the next start
+        if (hit) { row.old = hit.t; row.oldPic = hit.pic; row.set = hit.own; seen = true; continue; }
+        kept.push(lineFor(row, id, x.id, cellsOf(row, x.id))); store2(); await known.put(row, id, x.id).catch(() => {});
+      }
+      if (seen) await this.run("readwrite", (s) => { s.put(x); }).catch(() => {});
+    }
+    localStorage.setItem("late", "1"); if (screen === "home") draw();
+  },
 };
+const ALLKEPT = Date.UTC(2026, 11, 27, 13, 17); // build 28
 let fromPast = false;
 function restore() { try { const l = JSON.parse(localStorage.getItem("last")); if (l?.ver === 3 && Date.now() - l.t < 30 * 60e3 && l.rows.length) { rows = l.rows; scanT = l.scanT || l.t; img = null; screen = "table"; return true; } } catch { /* a damaged copy is only a lost convenience */ } return false; }
 
@@ -630,9 +648,9 @@ const pinned = (row, r) => { if (!row.pin?.length) return r; row.raw = r; return
 /** The answer before anything was pointed at; a scan opened again rebuilds it from its listings. */
 const unpinned = (row) => !row.pin?.length ? row.r : row.raw || (row.r.base ? without(row.r, row.no || []) : row.r);
 function strike(l) { const row = rows[open]; row.no = l; row.r = pinned(row, without(row.r, l)); draw(); save(); }
-/** "This is the one": the listing or page the owner points at gives this item's price and link from now on, here and in the table. A second tap takes it back. */
+/** "This is the one": the listing or page the owner points at gives this item's price and link from now on, here and in the table, and puts the item there (30 Dec 2026). A second tap takes the choice back, the item stays. */
 function point(row, url) {
-  const was = row.pin || [], bare = unpinned(row); row.pin = was.includes(url) ? was.filter((u) => u !== url) : [...was, url]; row.r = pinned(row, bare); if (row.old) row.tick = true; draw(); save(); picks.keep(row);
+  const was = row.pin || [], bare = unpinned(row); row.pin = was.includes(url) ? was.filter((u) => u !== url) : [...was, url]; row.r = pinned(row, bare); if (row.old || (row.pin.includes(url) && !ticked(row))) row.tick = true; draw(); save(); picks.keep(row);
   const m = bare.lens.find((x) => x.link === url); if (m && row.pin.includes(url) && !isYen(m) && !m.ask && shopPage(m)) ask(m).then(() => { if (row.pin?.includes(url) && rows.includes(row)) { row.r = pinned(row, row.raw || row.r); draw(); save(); picks.keep(row); } }, () => {});
 }
 function pickFile(cam) { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (cam) i.setAttribute("capture", "environment"); i.style.display = "none"; i.id = cam ? "fcam" : "fpick"; document.getElementById(i.id)?.remove(); document.body.append(i); i.onchange = () => { openPhoto(i.files[0]); i.remove(); }; i.click(); }
@@ -660,10 +678,10 @@ export async function start(e) {
   root.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("[data-row]")) ev.target.click(); });
   root.addEventListener("error", (ev) => { if (ev.target.tagName === "IMG") ev.target.style.visibility = "hidden"; }, true);
   gestures(); addEventListener("resize", () => { if (!g) draw(); });
-  addEventListener("online", send); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") send(); }); send();
+  addEventListener("online", send); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") send(); else if (scanning) keep(); }); send(); // closed half way: what is done is in the table
   window.wawaBack = back; window.wawaIdle = () => screen === "home" && !document.getElementById("fcam") && !document.getElementById("fpick");
   // an app left open for days still gets its fixes: coming back to the empty first screen starts it afresh, and that looks for a newer copy
   const born = Date.now(); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - born > 10 * 60e3 && window.wawaIdle()) location.reload(); });
   if (!restore()) screen = S.key ? "home" : "settings"; root.innerHTML = VIEW[screen]();
-  past.load(); picks.load(); refreshQuota(); known.loaded = known.load(); known.loaded.then(() => known.old()).then(() => known.sync(true)); setTimeout(() => [640, 384].forEach((size, n) => workers().all[n].call("load", { size }).catch(() => {})), 300); // model ready before the first photo
+  past.load(); picks.load(); refreshQuota(); known.loaded = known.load(); known.loaded.then(() => known.old()).then(() => past.late()).then(() => known.sync(true)); setTimeout(() => [640, 384].forEach((size, n) => workers().all[n].call("load", { size }).catch(() => {})), 300); // model ready before the first photo
 }
