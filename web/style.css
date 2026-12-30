@@ -144,3 +144,8 @@ table.cards { background:none; } .cards td { border:0; padding:0 10px 14px; } .c
 .old button { width: 100%; }
 b.sheet { overflow-wrap: anywhere; }
 .cards td > .old { background: #fff4d6; margin: 0; border-radius: 0; padding: 10px; }
+.saved { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--green); font-size: 17px; } .saved.off { color: var(--mute); font-size: 16px; }
+.saved button { min-height: 48px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink, #222); font-size: 16px; font-weight: 600; width: auto; }
+.pick2 { display: grid; grid-template-columns: 1fr 1.25fr; gap: 8px; } .pick2 button { min-height: 66px; border-radius: 12px; font-size: 17px; font-weight: 700; } .pick2 small, .nope small { display: block; font-size: 13px; font-weight: 500; } .fresh { background: var(--blue); color: #fff; border: 2px solid var(--blue); }
+.nope { width: 100%; min-height: 52px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font-size: 16px; font-weight: 600; } .nope + .nope { margin-top: 8px; } .nope small { color: var(--mute); }
+.cards td > .kinds { background: #fff4d6; padding: 10px; } .kinds p { margin: 0 0 8px; font-weight: 700; font-size: 17px; } .kinds div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .kinds button { min-height: 56px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font-size: 18px; font-weight: 700; }

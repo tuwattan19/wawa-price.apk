@@ -1,6 +1,6 @@
 // Screens: home -> photo with boxes -> table -> one item. Back walks the same path in reverse.
 import { lens, mercari, yahoo, shopPrice, inYen, rested, silent, sheet } from "./sources.js";
-import { lookup, siteRank, isYen, shopPage, pickLine, judge, seen, mine, closest, shopOf, special, signals, clash, without, pin, story, storyQuery, storyless, EMPTY, otherHue } from "./engine.js";
+import { lookup, siteRank, isYen, shopPage, pickLine, judge, seen, mine, closest, shopOf, special, signals, clash, without, sorts, otherSorts, pin, story, storyQuery, storyless, EMPTY, otherHue } from "./engine.js";
 import { typeOf, hobbySearch, median } from "./match.js";
 
 const COLORS = ["#1a73e8", "#1e8e3e", "#e8710a", "#a142f4", "#d93025", "#00838f", "#c2185b", "#6d4c41", "#3949ab", "#7c8500", "#ad1457", "#00695c"];
@@ -8,7 +8,7 @@ const color = (i) => i < COLORS.length ? COLORS[i] : `hsl(${(i * 137.5) % 360} 7
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const web = (u) => (/^https?:\/\//i.test(u || "") ? esc(u) : "#");
 const store = (k, d) => localStorage.getItem(k) ?? d;
-const S = { get key() { return store("serpKey", ""); }, get rate() { return Number(store("rate", 0.23)) || 0.23; }, get sheet() { return store("sheet", ""); }, get hot() { return Number(store("hot", HOT)) || HOT; } };
+const S = { get key() { return store("serpKey", ""); }, get rate() { return Number(store("rate", 0.23)) || 0.23; }, get sheet() { return store("sheet", ""); }, get name() { return store("phone", ""); }, get hot() { return Number(store("hot", HOT)) || HOT; } };
 const HOT = 2000; // the first versions wrote their own 3,000 whenever the settings were saved: that one is not a choice, any other number is
 if (!localStorage.getItem("hot2")) { if (localStorage.getItem("hot") === "3000") localStorage.removeItem("hot"); localStorage.setItem("hot2", "1"); }
 const yen = (n) => `¥${Math.round(n).toLocaleString("en-US")}`, thb = (n) => `฿${Math.round(n * S.rate).toLocaleString("en-US")}`;
@@ -95,13 +95,14 @@ async function one(row, me, query = "") {
     const [blob, small] = await Promise.all([crop(row.b, 1000), crop(row.b, 400, 0.85)]); row.big ||= await dataUrl(small);
     if (!query && !row.keep && !row.fresh) {
       let k = null; try { row.sig ||= await workers().one().call("sign", { blob: small }); k = await known.find(row.sig, small); } catch { /* searched as usual */ } if (!live()) return;
-      if (k) { Object.assign(row, { old: k.t, oldPic: k.pic, set: k.own, r: k.r, pin: k.pin, packs: k.packs, memo: k.memo, story: k.story, done: true }); return draw(); }
+      if (k) { Object.assign(row, { oid: k.id, loose: k.loose, old: k.t, oldPic: k.pic, by: k.by, set: k.own, r: k.r, pin: k.pin, packs: k.packs, memo: k.memo, none: k.none, kind: k.kind, no: k.no, story: k.story, done: true }); return draw(); }
     }
     if (!query && !row.keep && !row.jan && !row.fresh) { const k = await picks.find(small); if (!live()) return; if (k) Object.assign(row, { keep: k.lens, mem: k.id, memT: k.t, pin: k.pin, packs: k.packs, memo: k.memo }); }
     const r = await lookup({ blob, small, key: S.key, cmp, query, jan: row.jan, deep: rows.length < 5, matches: row.keep, onStep: (t) => { if (live()) { row.state = t; draw(); } }, onPart: (p) => { if (live() && !row.again) { row.r = { ...p, lens: query ? row.keep || [] : p.lens }; draw(); } } });
-    if (!live()) return; if (query) r.lens = row.keep || []; row.r = pinned(row, row.no?.length ? without(r, row.no) : r); if (r.via && r.via !== "jan") row.keep = r.lens;
+    if (!live()) return; if (query) r.lens = row.keep || []; if (row.fresh && row.pin?.length) row.pin = row.pin.filter((u) => r.list.some((i) => i.url === u) || r.lens.some((m) => m.link === u)); // a pick made before holds for as long as its page still turns up
+    row.r = pinned(row, trimmed(row, r)); if (r.via && r.via !== "jan") row.keep = r.lens;
   } catch (e) { if (!live()) return; row.r = { status: "none", title: "", list: [], lens: [], errs: [{ message: `ค้นไม่สำเร็จ (APP ${String(e.message).slice(0, 60)})` }] }; }
-  row.done = true; if (!row.story) row.story = recall(row.r); draw(); fill(row, live);
+  row.done = true; if (!row.story) row.story = recall(row.r); draw(); fill(row, live); if (row.fresh) for (const u of row.pin || []) priced(row, u);
 }
 /** The pages with the closest pictures are what the owner judges by, so their prices are read without waiting for a tap. */
 async function fill(row, live) {
@@ -129,10 +130,12 @@ const HEAD = ["รูป", "วันที่", "ของแบบไหน", 
 const LOOKS = 2, LOOK = { headFill: "#eeeeee", freeze: 1, rowHeight: 100, hide: MID, width: { "รูป": 110, "วันที่": 62, "ของแบบไหน": 110, "ระดับ": 130, "เก็บเพราะอะไร": 280, "ช่วงราคา ¥": 100, "ขายแล้ว กี่ชิ้น": 110, "ยังขายอยู่ ถูกสุด ¥": 85, "ยังขายอยู่ กี่ชิ้น": 70, "หลักฐาน": 100, "ส่องซ้ำไหม": 90, "ราคาที่ตั้งขายจริง": 110, "ประกาศ 1": 150, "ประกาศ 2": 150, "ประกาศ 3": 150, "สภาพตามประกาศ": 150, "ประวัติ": 160, "ชื่อสินค้า": 260, "ราคากลาง ¥ (฿)": 90, "ลิงก์สำหรับมือถือ": 180 }, format: { "ราคาที่ตั้งขายจริง": "#,##0" }, bold: ["ระดับ"], align: { "วันที่": "center", "ระดับ": "center", "ยังขายอยู่ กี่ชิ้น": "center" } };
 const dayId = (t) => "day-" + new Date(t).toLocaleDateString("sv-SE"), band = (t) => ({ id: dayId(t), band: "ส่องวันที่ " + dmy(t), fill: "#dddddd", cells: { "วันที่": "ส่องวันที่ " + dmy(t) } }); // cells: for a sheet still on the first script
 let kept = load("kept"), gone = load("gone"), sending = false, sendErr = "", full = false, later;
-const idOf = (row, t = scanT) => `${t.toString(36)}-${row.i + 1}`;
-const before = (row, t = scanT) => { const r = row.r || {}, who = faces(r); return kept.find((k) => k.scan !== t && (alike(k.who, who) || (k.q && k.q === r.query && mine(r) && !storyless(r)))); };
-/** Everything looked up is kept (27 Dec 2026), so the same thing costs no search next time. Not what is in the table already, nor a search that failed; the owner's own tap always wins. */
-const byApp = (row) => row.done && !row.old && !(row.r.errs?.length && !row.r.lens.length && !mine(row.r)), ticked = (row) => row.tick ?? byApp(row);
+const idOf = (row, t = scanT) => row.oid || `${t.toString(36)}-${row.i + 1}`, timeOf = (row, t = scanT) => row.old || t; // oid = its row in the table: the same thing keeps one row for good (31 Dec 2026)
+const before = (row, t = scanT) => { const r = row.r || {}, who = faces(r); return kept.find((k) => k.id !== idOf(row, t) && k.t !== t && (alike(k.who, who) || (k.q && k.q === r.query && mine(r) && !storyless(r)))); };
+/** Only what is certain goes into the table by itself (31 Dec 2026): a picture that matched, or the owner's own pick. Without one the owner says which it is, or that none is. What was looked up but not settled is remembered apart, so a second look costs nothing. */
+const certain = (row) => mine(row.r) && !row.r.recolor && (row.r.status !== "est" || row.r.from === "line" || asks(row).length > 0), failed = (row) => !!row.r.errs?.length && !row.r.lens.length && !mine(row.r), byApp = (row) => row.done && !row.old && (certain(row) || !!row.none), ticked = (row) => row.tick ?? byApp(row);
+/** The kinds the owner still has to choose from. */
+const asks = (row) => (!row.kind && !row.pin?.length && row.r?.base ? sorts(row.r) : []);
 /** The level as the table keeps it: an unsettled item always says which way it points, or that nothing tells. */
 function levelOf(row) {
   const r = row.r, j = judge(r, S.hot);
@@ -152,35 +155,52 @@ const MADE = [[/超像可動/, "ฟิกเกอร์จุดขยับ", 
   [/moderoid/i, "โมเดลต้องประกอบเอง", "MODEROID", "Good Smile"], [/ガンプラ/, "โมเดลต้องประกอบเอง", "Gunpla", "Bandai"], [/ガレージキット/, "โมเดลต้องประกอบเอง", "Garage Kit", ""], [/プラモ/, "โมเดลต้องประกอบเอง", "", ""], [/ねんどろ|nendoroid/i, "ฟิกเกอร์ตัวเล็กหัวโต", "Nendoroid", "Good Smile"], [/pop\s?up\s?parade/i, "ฟิกเกอร์ตั้งโชว์", "Pop Up Parade", "Good Smile"], [/p\.o\.p|portrait\.?\s?of/i, "ฟิกเกอร์ตั้งโชว์", "P.O.P", "MegaHouse"], [/ワンコイングランデ/, "ฟิกเกอร์ขนาดเล็ก", "One Coin Grande", "Kotobukiya"],
   [/luminasta|ルミナスタ/i, "ฟิกเกอร์จากตู้คีบ", "Luminasta", "Sega"], [/grandista|グランディスタ/i, "ฟิกเกอร์จากตู้คีบ", "Grandista", "Banpresto"], [/q\s?posket/i, "ฟิกเกอร์จากตู้คีบ", "Q posket", "Banpresto"], [/espresto/i, "ฟิกเกอร์จากตู้คีบ", "Espresto", "Banpresto"], [/bicute/i, "ฟิกเกอร์จากตู้คีบ", "BiCute", "FuRyu"], [/ぬーどるストッパー/, "ฟิกเกอร์จากตู้คีบ", "Noodle Stopper", "FuRyu"], [/coreful/i, "ฟิกเกอร์จากตู้คีบ", "Coreful", "Taito"], [/ワールドコレクタブル|ワーコレ/, "ฟิกเกอร์ขนาดเล็ก", "World Collectable", "Banpresto"]];
 /** The kind of goods and its line. While no listing matched, similar names prove nothing: they once made a coaster a badge. */
-function thingOf(r) {
+function thingOf(row, r = row.r) {
+  if (row.kind) return THING[row.kind] || row.kind; const ask = asks(row); if (ask.length) return ask.map((k) => THING[k] || k).join(" หรือ ");
   const own = mine(r), n = `${r.title || ""} ${r.from === "pin" ? "" : r.query || ""}`.normalize("NFKC"), kind = (r.from !== "pin" && THING[r.type]) || THING[typeOf(n)], fig = !kind || kind === "ฟิกเกอร์", m = own && fig && MADE.find(([re]) => re.test(n));
   if (m) return [m[1], m[2] && `${m[2]}${m[3] ? ` (${m[3]})` : ""}`].filter(Boolean).join(" "); const t = own && fig && /可動/.test(n) ? "ฟิกเกอร์จุดขยับ" : kind === "ฟิกเกอร์" && own && /くじ/.test(n) ? "ฟิกเกอร์จากจับฉลาก Kuji" : kind;
   return own && t ? t : "ไม่แน่ใจ";
 }
 const plain = (s) => String(s ?? "").replace(/[\t\r]+/g, " ").replace(/^(?=[=+\-@])/, "'"); // a listing title must never run as a formula
+/** Listings of the very item, one piece each: the only ones that count in the table. */
+const itself = (r) => r.list.filter((i) => i.price && !i.lot && !i.other && (i.sure || i.look) && !(i.pack && !r.pack) && (!i.recolor || r.recolor));
+const scanOf = (id) => parseInt(id, 36); // an id begins with the time of the scan that made it
 function cellsOf(row, at = scanT) {
   const r = row.r, own = mine(r), j = judge(r, S.hot), sp = special(r, S.hot, row.story), t = row.story, q = encodeURIComponent(r.query || r.title || "");
   const all = own ? r.list.filter((i) => !i.lot && !i.other && (near(i) < 1 || i.used)).sort((a, b) => near(a) - near(b)) : [], best = all.filter((i) => near(i) === near(all[0])), off = (i) => Math.abs(i.price - (r.price || i.price));
   const past = best.some((i) => i.sold) ? best.filter((i) => i.sold) : all.filter((i) => i.used && i.sold), show = [...past.sort((a, b) => boxed(a) - boxed(b) || off(a) - off(b)).slice(0, 2), ...all.filter((i) => !i.sold && i.url === r.sale?.url)];
-  const only = own ? r.list.filter((i) => i.price && !i.lot && !i.other && (i.sure || i.look) && !(i.pack && !r.pack) && (!i.recolor || r.recolor)) : [], went = only.filter((i) => i.sold).sort((a, b) => a.price - b.price), now = only.filter((i) => !i.sold), span = (p) => (p.length ? (p[0] < p[p.length - 1] ? `${yen(p[0])} ถึง ${yen(p[p.length - 1])}` : yen(p[0])) : ""), low = now.reduce((a, b) => (!a || b.price < a.price ? b : a), null), marks = {}; best.slice(0, 40).forEach((i) => stateOf(i).forEach(([w]) => (marks[w] = (marks[w] || 0) + 1)));
+  const only = own ? itself(r) : [], went = only.filter((i) => i.sold).sort((a, b) => a.price - b.price), now = only.filter((i) => !i.sold), span = (p) => (p.length ? (p[0] < p[p.length - 1] ? `${yen(p[0])} ถึง ${yen(p[p.length - 1])}` : yen(p[0])) : ""), low = now.reduce((a, b) => (!a || b.price < a.price ? b : a), null), marks = {}; best.slice(0, 40).forEach((i) => stateOf(i).forEach(([w]) => (marks[w] = (marks[w] || 0) + 1)));
   // who took it and why comes first, then what the app saw at that moment; advice meant for the screen is left out
   const byHand = row.tick !== undefined || !!row.saw, again = before(row, at), odd = [...sp.map((x) => SPECIAL[x.k](x)[1]), r.errs?.length && j.by !== "lack" ? "ข้อมูลบางเว็บยังไม่ครบ" : ""].filter(Boolean);
   const reason = [!byHand ? (j.k === "high" ? "แอปเก็บให้ เพราะราคาสูง" : "แอปเก็บให้อัตโนมัติ") : row.saw ? "ส่องเองแล้วเจอราคาสูง" : "ส่องเองแล้วตัดสินใจเอามา", ...new Set([(byHand ? "ตอนส่องแอปบอกว่า " : "") + factOf(r), ...odd, row.pin?.length && row.memo && `โน้ต: ${plain(row.memo)}`, row.old ? `ราคาจากตารางที่ส่องไว้เมื่อ ${dmy(row.old)}` : again && `เคยเก็บของแบบเดียวกันไว้แล้วเมื่อ ${dmy(again.t)}`].filter(Boolean))].join("\n");
   const link = (i) => i && { u: i.url, t: `${i.sold ? "ขายแล้ว" : "ยังขายอยู่"} ${yen(i.price)}${when(i) ? ` ${when(i)}` : ""} ${SRC[i.src] || siteName({ site: i.site || "", link: i.url })}${i.pack ? " ขายรวมหลายชิ้น" : ""}${stateOf(i).map(([w]) => " " + w).join("")}` }, by = own ? show.map(link) : closest(r).map(({ m, set, pin }) => ({ u: m.link, t: `${pin ? "ตัวที่เลือกเอง" : "หน้าตาคล้าย"} ${[isYen(m) ? yen(m.price) : "", stateL(m), set ? "ขายรวมหลายชิ้น" : "", siteName(m)].filter(Boolean).join(" ")}` }));
-  return { "วันที่": `${new Date(at).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short" })}\n${new Date(at).toTimeString().slice(0, 5)}`, "ของแบบไหน": thingOf(r), "ระดับ": levelOf(row) + (baseOf(r) ? ` (${baseOf(r)})` : ""), "เก็บเพราะอะไร": reason, "หลักฐาน": !own ? "ไม่เจอตัวตรง" : { pin: "เลือกเองจากรูป", line: "เลือกรุ่นเอง", }[r.from] || (r.recolor ? "ลายตรง คนละสี" : "รูปตรง"),
+  return { "วันที่": `${new Date(at).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short" })}\n${new Date(at).toTimeString().slice(0, 5)}`, "ของแบบไหน": thingOf(row), "ระดับ": levelOf(row) + (baseOf(r) ? ` (${baseOf(r)})` : ""), "เก็บเพราะอะไร": reason, "หลักฐาน": !own ? "ไม่เจอตัวตรง" : { pin: "เลือกเองจากรูป", line: "เลือกรุ่นเอง", }[r.from] || (r.recolor ? "ลายตรง คนละสี" : "รูปตรง"),
     "ช่วงราคา ¥": span(only.map((i) => i.price).sort((a, b) => a - b)) + (r.pack ? " (ขายรวม)" : ""), "ขายแล้ว กี่ชิ้น": !own ? "" : !went.length ? "ไม่พบ" : `${went.length} ชิ้น\n${went.length > 3 ? span(went.map((i) => i.price)) : went.map((i) => yen(i.price) + (when(i) ? ` (${when(i)})` : "")).join("\n")}`, "ยังขายอยู่ กี่ชิ้น": own ? now.length : "", "ยังขายอยู่ ถูกสุด ¥": low ? { u: low.url, t: yen(low.price) } : own ? "ไม่พบ" : "", "ราคากลาง ¥ (฿)": own ? `${yen(r.price)} (${thb(r.price)})` : "", "ลิงก์สำหรับมือถือ": by[0]?.u || "", "สภาพตามประกาศ": Object.entries(marks).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "), "ส่องซ้ำไหม": byHand ? "ส่องเองแล้ว" : odd.length || !/high|low/.test(j.k) ? "ควรส่องซ้ำ" : "ไม่จำเป็น",
     "ประวัติ": t?.no === "err" ? "ค้นไม่สำเร็จ" : storyless(r) && !t?.facts ? (r.query ? "ค้นไม่ได้ รู้แค่ชื่อกว้างๆ" : "ค้นไม่ได้ ไม่รู้ชื่อสินค้า") : !t || t.no ? "ไม่ได้ค้น" : `${t.pages?.length || t.facts?.length ? "พบ: " : ""}${[{ few: "ลิมิเต็ด มีจำนวนจำกัด", many: "ไม่ใช่ของจำนวนจำกัด", both: "มีส่วนที่จำกัด แต่ก็มีขายทั่วไป" }[t.side], ...(t.facts || []).map((f) => TELL[f.k])].filter(Boolean).join(", ") || `${t.pages?.length ? "ผู้ผลิตหรือร้านไม่ได้บอกว่ามีจำกัด" : "ไม่พบ"}${r.about?.includes("limited") ? " แต่ผู้ขายเขียนว่าเป็นลิมิเต็ด" : ""}`}`, "ชื่อสินค้า": plain(r.title || r.query).replace(/\n+/g, " ") || "ไม่รู้ว่าคืออะไร",
     "ส่องใน Mercari": q && { u: `https://jp.mercari.com/search?keyword=${q}`, t: "เปิด Mercari" }, "ส่องใน Yahoo": q && { u: `https://auctions.yahoo.co.jp/search/search?p=${q}`, t: "เปิด Yahoo" }, "ประกาศ 1": by[0] || "", "ประกาศ 2": by[1] || "", "ประกาศ 3": by[2] || "" };
 }
-const lineFor = (row, id, t, cells) => ({ id, scan: t, t, pic: row.mini || row.thumb, who: faces(row.r), q: row.r.query, price: (mine(row.r) && row.r.price) || null, cells, sent: false });
+/** The 14 columns of the sheet from script 4 on (31 Dec 2026). Prices and dates are real numbers with their own look, so any heading sorts them; what was not found counts as 0 and an unsettled thing stays empty, which every sort puts last. */
+const mon = (i) => new Date(i.at).toLocaleDateString("th-TH-u-ca-gregory", { month: "short", year: "2-digit" }), money = (n, tail = "") => ({ n: Math.round(n), f: `"${yen(n)} (${thb(n)})${tail && ` ${tail}`}"` }), NONE = { n: 0, f: '"ไม่พบ"' };
+function rowOf(row, at) {
+  const r = row.r, ask = asks(row).length > 0, own = mine(r) && !ask, c = cellsOf(row, at), only = own ? itself(r) : [], went = only.filter((i) => i.sold).sort((a, b) => b.price - a.price), now = only.filter((i) => !i.sold).map((i) => i.price), last = went.filter((i) => i.at).sort((a, b) => b.at - a.at)[0] || (went.length === 1 ? went[0] : null), cell = (l, v) => (l ? v() : own ? NONE : "");
+  return { "วันที่": { t: at, f: `"${new Date(at).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short", year: "2-digit" })}"` }, "ของแบบไหน": c["ของแบบไหน"], "ระดับ": ask ? LEVEL.none : levelOf(row), "ขายแล้ว แพงสุด": cell(went.length, () => money(went[0].price)), "ขายล่าสุด": went.length && !last ? "" : cell(last, () => money(last.price, last.at ? mon(last) : "")),
+    "ขายแล้ว กี่ชิ้น": cell(went.length, () => [`${went.length} ชิ้น`, ...went.slice(0, 5).map((i) => `${yen(i.price)} (${thb(i.price)})${i.at ? ` ${mon(i)}` : ""}`), ...(went.length > 5 ? [`และอีก ${went.length - 5} ชิ้น`] : [])].join("\n")), "ยังขายอยู่ ถูกสุด": cell(now.length, () => money(Math.min(...now))), "ยังขายอยู่ แพงสุด": cell(now.length, () => money(Math.max(...now))),
+    "ยืนยันแล้วหรือยัง": ask ? "ยังไม่ได้เลือกแบบ" : r.from === "pin" ? "คุณเลือกเอง" : certain(row) ? "ตรงตัว" : own && r.recolor ? "ลายตรง คนละสี" : "ยังไม่ยืนยัน", "ชื่อสินค้า": c["ชื่อสินค้า"], "ลิงก์สำหรับมือถือ": c["ลิงก์สำหรับมือถือ"], "ส่องจากเครื่องไหน": plain((row.old ? row.by : S.name) || ""),
+    ...Object.fromEntries(["เก็บเพราะอะไร", "ช่วงราคา ¥", "ยังขายอยู่ กี่ชิ้น", "หลักฐาน", "ส่องซ้ำไหม", "ประกาศ 1", "ประกาศ 2", "ประกาศ 3", "สภาพตามประกาศ", "ประวัติ", "ราคากลาง ¥ (฿)", "ส่องใน Mercari", "ส่องใน Yahoo"].map((h) => [h, c[h]])) };
+}
+const lineFor = (row, id, t, cells) => ({ id, now: rowOf(row, t), scan: scanOf(id), t, pic: row.mini || row.thumb, who: faces(row.r), q: row.r.query, price: (mine(row.r) && row.r.price) || null, cells, sent: false });
 /** Brings the table in line with the ticks. Called whenever a result settles or a tick changes. */
 function keep() {
   for (const row of rows) {
-    if (!row.done || !row.r) continue; const id = idOf(row), at = kept.findIndex((k) => k.id === id);
-    if (!ticked(row)) { if (at >= 0) { kept.splice(at, 1); gone.push(id); known.forget(id); } continue; }
-    const cells = cellsOf(row), old = kept[at], same = old && JSON.stringify(old.cells) === JSON.stringify(cells);
-    if (!same) { const k = lineFor(row, id, scanT, cells); if (at >= 0) kept[at] = k; else kept.push(k); gone = gone.filter((g) => g !== id); }
-    known.put(row, id, row.old || scanT).catch(() => {});
+    if (!row.done || !row.r) continue; const id = idOf(row), t = timeOf(row), at = kept.findIndex((k) => k.id === id); if (at >= 0 && kept[at].t > t) continue; // looked at again since: this older answer does not cover the newer one
+    if (row.old && row.tick === undefined) continue; // shown from the table, nothing changed
+    if (!ticked(row)) {
+      if (!row.oid || row.loose) { if (at >= 0) { kept.splice(at, 1); gone.push(id); known.forget(id); } if (!failed(row)) known.put(row, id, t, true).catch(() => {}); continue; }
+      if (at < 0 || kept[at].t !== t) continue; // it has a row already: that stays as it was until the owner says what the new answer is. Only an answer of this very scan, now called wrong, is taken back
+    }
+    const cells = cellsOf(row, t), old = kept[at], line = lineFor(row, id, t, cells), same = old && old.t === t && JSON.stringify([old.cells, old.now]) === JSON.stringify([cells, line.now]);
+    if (!same) { if (at >= 0) kept[at] = line; else kept.push(line); gone = gone.filter((g) => g !== id); }
+    known.put(row, id, t).catch(() => {});
   }
   store2();
 }
@@ -189,17 +209,24 @@ function store2() {
   if (!S.sheet) gone = []; // never sent, so nothing to take back
   full = !put("kept", kept); put("gone", gone); send();
 }
-const forSheet = (k) => ({ id: k.id, pic: k.pic, cells: Object.fromEntries(Object.entries(k.cells).map(([h, v]) => [h, v?.u ? `=HYPERLINK("${v.u.replace(/"/g, "%22")}","${v.t.replace(/"/g, "")}")` : typeof v === "number" ? v : plain(v)])) });
+const forSheet = (k, now) => ({ id: k.id, t: k.t, only: k.only || undefined, pic: k.pic, cells: Object.fromEntries(Object.entries(now ? k.now : k.cells).map(([h, v]) => [h, v?.u ? `=HYPERLINK("${v.u.replace(/"/g, "%22")}","${v.t.replace(/"/g, "")}")` : typeof v === "number" || v?.f ? v : plain(v)])) });
+/** Lines put away by an earlier build have no new cells yet: made from the result this phone still holds. Where it is gone, the script turns the old words into the new cells. */
+async function renew() {
+  for (const k of kept) if (!k.now) try { const x = known.own.get(k.id), d = x && (await unsqueeze(x.data)); if (d?.r?.list) k.now = rowOf({ i: 0, old: k.t, by: d.by || "", ...d }, k.t); } catch { /* the old words stay */ }
+  kept.forEach((k) => { if (k.now) { k.only = k.sent; k.sent = false; } }); // only = a row the owner has deleted by hand meanwhile does not come back
+}
 /** No signal in the warehouse is normal: whatever could not be sent stays marked and goes with the next try. */
 async function send() {
-  if (sending || !S.sheet || (!gone.length && kept.every((k) => k.sent))) return; sending = true; const url = S.sheet;
+  const now = sheetIs().ver >= 4, mark = () => `4 ${S.sheet.slice(-12)}`; if (sending || !S.sheet || (!gone.length && kept.every((k) => k.sent) && !(now && localStorage.getItem("looks") !== mark()))) return; sending = true; const url = S.sheet;
   try {
+    if (now && localStorage.getItem("looks") !== mark()) { await known.loaded; await renew(); await sheet.send(url, { v: 4, rate: S.rate, rows: [] }); localStorage.setItem("looks", mark()); put("kept", kept); } // the new script has just been pasted: the sheet is laid out anew, once
     while (S.sheet === url && (gone.length || kept.some((k) => !k.sent))) {
-      const part = kept.filter((k) => !k.sent).slice(0, 8), was = part.map((k) => JSON.stringify(k.cells)), del = [...gone];
+      const part = kept.filter((k) => !k.sent).slice(0, 8), was = part.map((k) => JSON.stringify([k.t, k.cells])), del = [...gone], done = () => { gone = gone.filter((g) => !del.includes(g)); part.forEach((k, n) => { const x = kept.find((y) => y.id === k.id); if (!x) gone.push(k.id); else if (JSON.stringify([x.t, x.cells]) === was[n]) { x.sent = true; delete x.only; } }); put("kept", kept); put("gone", gone); sendErr = ""; };
+      if (now) { const a = part.filter((k) => k.now), b = part.filter((k) => !k.now); if (a.length || del.length) await sheet.send(url, { v: 4, rate: S.rate, rows: a.map((k) => forSheet(k, true)), del }); if (b.length) await sheet.send(url, { rate: S.rate, rows: b.map((k) => forSheet(k)) }); done(); continue; }
       const rows = part.flatMap((k, n) => (n && dayId(part[n - 1].t) === dayId(k.t) ? [forSheet(k)] : [band(k.t), forSheet(k)])); // a dividing line opens each day
       const fresh = localStorage.getItem("looks") !== `${LOOKS} ${url.slice(-12)}`; // a new layout is laid over the sheet once; afterwards widths the owner changed stay
       await sheet.send(url, { head: fresh ? [...HEAD.slice(0, 5), ...MID, ...HEAD.slice(5)] : HEAD, old: MID, own: OWN, blank: BLANK, look: { ...LOOK, again: fresh }, rows, del }); if (fresh) localStorage.setItem("looks", `${LOOKS} ${url.slice(-12)}`);
-      gone = gone.filter((g) => !del.includes(g)); part.forEach((k, n) => { const now = kept.find((x) => x.id === k.id); if (!now) gone.push(k.id); else if (JSON.stringify(now.cells) === was[n]) now.sent = true; }); put("kept", kept); put("gone", gone); sendErr = "";
+      done();
     }
     setTimeout(() => known.sync(true), 1500);
   } catch (e) { sendErr = e.code === "ACCESS" ? "ชีตไม่ให้แอปเข้า ตอน Deploy ต้องเลือก Who has access เป็น Anyone" : e.code === "SCRIPT" ? `ชีตตอบว่าทำไม่ได้: ${e.detail}` : "ยังส่งไม่ได้ เน็ตอาจไม่มี แอปจะส่งให้เองทีหลัง"; if (!e.code || !/ACCESS|SCRIPT/.test(e.code)) { clearTimeout(later); later = setTimeout(send, 60e3); } } // a weak line often never reports itself as gone
@@ -213,7 +240,7 @@ async function copyTable() {
 }
 
 // last table survives when Android closes the app behind an opened web page
-const packed = (full, big) => rows.map((r) => ({ i: r.i, done: true, thumb: r.thumb, mini: r.mini, tick: r.tick, saw: r.saw, b: r.b, no: r.no, pin: r.pin, packs: r.packs, memo: r.memo, mem: r.mem, memT: r.memT, old: r.old, oldPic: r.oldPic, set: r.set, big: big ? r.big : undefined, story: r.story?.no === "wait" ? null : r.story, r: { ...r.r, list: r.r.list.slice(0, 150), lens: r.r.lens.slice(0, 40), base: full ? r.r.base : undefined } }));
+const packed = (full, big) => rows.map((r) => ({ i: r.i, done: true, thumb: r.thumb, mini: r.mini, tick: r.tick, saw: r.saw, b: r.b, no: r.no, pin: r.pin, packs: r.packs, memo: r.memo, mem: r.mem, memT: r.memT, none: r.none, kind: r.kind, oid: r.oid, loose: r.loose, by: r.by, old: r.old, oldPic: r.oldPic, set: r.set, big: big ? r.big : undefined, story: r.story?.no === "wait" ? null : r.story, r: { ...r.r, list: r.r.list.slice(0, 150), lens: r.r.lens.slice(0, 40), base: full ? r.r.base : undefined } }));
 const save = (full = true) => { if (full) { keep(); if (rows.length && !scanning && rows.every((r) => r.done)) past.put({ id: scanT, rows: packed(true, true) }); } try { localStorage.setItem("last", JSON.stringify({ t: Date.now(), ver: 3, scanT, rows: packed(full) })); } catch { if (full) save(false); else localStorage.removeItem("last"); } };
 // ---------- finished searches stay on the phone: looking again must not cost another search of the monthly allowance
 const phoneLens = () => window.Capacitor?.isPluginAvailable?.("PhoneLens") ? window.Capacitor.Plugins.PhoneLens : null; // only in the APK of build 24 and later
@@ -241,7 +268,8 @@ const b64 = (u) => { let t = ""; for (let i = 0; i < u.length; i += 8192) t += S
 const flow = (data, by) => new Response(new Blob([data]).stream().pipeThrough(by)), squeeze = async (o) => window.CompressionStream ? "g" + b64(new Uint8Array(await flow(JSON.stringify(o), new CompressionStream("gzip")).arrayBuffer())) : "j" + JSON.stringify(o);
 const unsqueeze = async (t) => JSON.parse(t[0] === "g" ? await flow(un64(t.slice(1)), new DecompressionStream("gzip")).text() : t.slice(1));
 /** A result cut down to what its answer rests on. When fewer listings would change the answer, all of them stay. */
-function slim(r) {
+function slim(r, ask) {
+  if (ask) { const list = [...r.list].sort((a, b) => b.sure - a.sure || b.pts - a.pts).slice(0, 60), lens = r.lens.slice(0, 12); return { ...r, list, lens, base: { items: list, kw: r.base.kw, matches: lens, shops: r.shops } }; } // the kind of goods is still to be chosen, which works the answer out again
   const own = (i) => near(i) < 1 || i.used || i.pin || i.pack, k = JSON.stringify(judge(r, S.hot)), list = [...r.list].sort((a, b) => own(b) - own(a)).slice(0, Math.max(24, r.list.filter(own).length)), few = { ...r, base: undefined, list, lens: r.lens.slice(0, 12), errs: [] };
   return JSON.stringify(judge(few, S.hot)) === k ? few : { ...few, list: r.list.slice(0, 150), errs: r.errs };
 }
@@ -255,16 +283,16 @@ const known = {
     try { for (const x of (await this.run("readonly", (s) => s.getAll())) || []) if (!this.own.has(x.id)) { this.own.set(x.id, x); this.shelve([[x.id, x.sig]]); } } catch { /* nothing kept yet */ }
   },
   /** One ticked thing with its picture and answer, for this phone and for the sheet. */
-  async put(row, id, t) {
-    const mark = JSON.stringify([row.pin, row.packs, row.memo, row.no, row.r.price, row.r.status, row.r.picked, row.r.list.length, !!row.story?.facts]), had = this.own.get(id); if (had?.mark === mark || !row.big) return;
+  async put(row, id, t, loose = false) {
+    const mark = JSON.stringify([t, loose, row.none, row.kind, row.pin, row.packs, row.memo, row.no, row.r.price, row.r.status, row.r.picked, row.r.list.length, !!row.story?.facts]), had = this.own.get(id); if (had?.mark === mark || !row.big) return;
     const big = await (await fetch(row.big)).blob(), bmp = await createImageBitmap(big), k = Math.min(1, 160 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
-    const x = { id, mark, sig: had?.sig || row.sig || (await workers().one().call("sign", { blob: big })), pic: c.toDataURL("image/webp", 0.6), data: await squeeze({ t, r: slim(row.r), pin: row.pin, packs: row.packs, memo: row.memo, story: row.story?.no ? null : row.story }), up: "" };
-    if (x.data.length > 49000 || !kept.some((q) => q.id === id)) return; // more than one cell of the sheet holds, or no longer ticked
+    const x = { id, mark, sig: had?.sig || row.sig || (await workers().one().call("sign", { blob: big })), pic: c.toDataURL("image/webp", 0.6), loose, data: await squeeze({ t, by: row.old ? row.by : S.name, r: slim(row.r, asks(row).length > 0), pin: row.pin, packs: row.packs, memo: row.memo, none: row.none, kind: row.kind, no: row.no, story: row.story?.no ? null : row.story }), up: "" };
+    if (x.data.length > 49000 || (!loose && !kept.some((q) => q.id === id))) return; // more than one cell of the sheet holds, or no longer ticked
     this.own.set(id, x); this.shelve([[id, x.sig]]); await this.run("readwrite", (s) => { s.put(x); });
   },
   /** Things ticked before this build: their pictures are still among the past scans. */
   async old() {
-    for (const k of kept) if (!this.own.has(k.id)) try { const x = await past.run("readonly", (s) => s.get(k.scan)), row = x?.rows.find((r) => `${x.id.toString(36)}-${r.i + 1}` === k.id); if (row?.r) await this.put(row, k.id, k.scan); } catch { /* that one is searched as usual */ }
+    for (const k of kept) if (!this.own.has(k.id) && k.t === k.scan) try { const x = await past.run("readonly", (s) => s.get(k.scan)), row = x?.rows.find((r) => `${x.id.toString(36)}-${r.i + 1}` === k.id); if (row?.r) await this.put(row, k.id, k.scan); } catch { /* that one is searched as usual */ }
   },
   /** New lines of the sheet come to the phone, new things of the phone go to the sheet. With the first scripts, which cannot be read, nothing happens. */
   sync(now) {
@@ -274,17 +302,17 @@ const known = {
       try {
         await this.loaded; if (localStorage.getItem("tableOf") !== tag) await this.clear(tag);
         for (;;) {
-          const a = await sheet.read(url, this.n); if (S.sheet !== url) return; localStorage.setItem("sheetIs", JSON.stringify({ tag, name: a.name, ver: a.ver })); if (!Array.isArray(a.rows)) return;
+          const a = await sheet.read(url, this.n); if (S.sheet !== url) return; localStorage.setItem("sheetIs", JSON.stringify({ tag, name: a.name, ver: a.ver })); if (a.ver >= 4) send(); if (!Array.isArray(a.rows)) return;
           if (a.total < this.n) { await this.clear(tag); continue; } // another table, or it was emptied
           if (a.rows.length) { const rows = a.rows.map(([id, s]) => { try { return [String(id), un64(s)]; } catch { return ["-", new Uint8Array()]; } }), from = this.n; await this.net("readwrite", (s) => { s.put({ id: from, tag, rows }); }); this.shelve(rows); this.n += rows.length; }
           if (!a.rows.length || this.n >= a.total) break;
         }
         for (;;) {
-          const part = [...this.own.values()].filter((x) => x.up !== tag && kept.some((k) => k.id === x.id && k.sent)).slice(0, 8); if (!part.length || S.sheet !== url) break;
-          await sheet.send(url, { store: part.map((x) => ({ id: x.id, sig: b64(x.sig), pic: x.pic, data: x.data })) });
+          const part = [...this.own.values()].filter((x) => x.up !== tag && (x.loose ? sheetIs().ver >= 4 : kept.some((k) => k.id === x.id && k.sent))).slice(0, 8); if (!part.length || S.sheet !== url) break;
+          await sheet.send(url, { store: part.map((x) => ({ id: x.id, sig: b64(x.sig), pic: x.pic, data: x.data, loose: x.loose ? 1 : undefined })) });
           for (const x of part) if (this.own.get(x.id) === x) { x.up = tag; await this.run("readwrite", (s) => { s.put(x); }); }
         }
-        const done = [...this.own.values()].filter((x) => x.up === tag).sort((a, b) => parseInt(a.id, 36) - parseInt(b.id, 36)); for (const x of done.slice(0, Math.max(0, done.length - 300))) { this.own.delete(x.id); await this.run("readwrite", (s) => { s.delete(x.id); }); } // safe in the sheet
+        const done = [...this.own.values()].filter((x) => x.up === tag || x.loose).sort((a, b) => parseInt(a.id, 36) - parseInt(b.id, 36)); for (const x of done.slice(0, Math.max(0, done.length - 300))) { this.own.delete(x.id); await this.run("readwrite", (s) => { s.delete(x.id); }); } // safe in the sheet
       } catch { /* no line, or the sheet is busy: tried again later */ } finally { this.busy = null; this.at = Date.now(); if (screen === "settings") draw(); }
     })());
   },
@@ -296,20 +324,20 @@ const known = {
     for (const h of hits.filter((h) => h.n >= 0.6 * top).sort((a, b) => when(b) - when(a)).slice(0, 3)) {
       let x = this.own.get(h.id); if (S.sheet && sheetIs().ver >= 3 && (!x || x.up === sheetTag())) try { const y = await sheet.one(S.sheet, h.id); if (!y) { this.forget(h.id); continue; } x = y; } catch { /* the phone's own copy, if there is one */ }
       if (!x || !/^data:image\//.test(x.pic)) continue; const tint = await workers().one().call("shade", { blob: small, pic: await (await fetch(x.pic)).blob(), M: h.M }); if (otherHue({ tint })) continue;
-      const d = await unsqueeze(x.data); if (Array.isArray(d?.r?.list) && Array.isArray(d.r.lens) && d.t) return { ...d, pic: x.pic, own: Number(x.own) || 0 };
+      const d = await unsqueeze(x.data); if (Array.isArray(d?.r?.list) && Array.isArray(d.r.lens) && d.t) return { ...d, id: h.id, loose: !!x.loose, pic: x.pic, own: Number(x.own) || 0 };
     }
     return null;
   },
 };
 /** Said on the card and on the item's page: this comes from the table, it is old, and searching anew is up to the owner. */
-const oldHtml = (row) => row.old ? `<div class="old"><img src="${esc(row.oldPic || "")}" alt="รูปในตาราง"><div><b>เจอในตาราง เคยส่องไว้แล้ว</b>ข้อมูลเก่าเมื่อ ${dmy(row.old)} ไม่ใช่ราคาวันนี้${row.set ? `<br>คุณตั้งขายไว้ ฿${row.set.toLocaleString("en-US")}` : ""}</div>${row.done && img ? `<button class="icon" data-anew="${row.i}">ลองค้นใหม่ไหม <small>(ใช้ 1 โควตา)</small></button>` : ""}</div>` : "";
+const oldHtml = (row) => row.old ? `<div class="old"><img src="${esc(row.oldPic || "")}" alt="รูปที่เคยส่อง"><div><b>${row.loose ? "เคยส่องแล้ว" : "มีในตารางแล้ว ส่อง"}เมื่อ ${dmy(row.old)}</b>${row.loose && !row.pin?.length ? "ตอนนั้นยังไม่ได้เลือกว่าเป็นตัวไหน" : "ราคาข้างล่างเป็นราคาวันนั้น"}${row.by ? ` (${esc(row.by)})` : ""}${row.set ? `<br>ราคาเปิดที่เคยตั้ง ฿${row.set.toLocaleString("en-US")}` : ""}</div></div>` : "";
 const PAST = 30, past = {
   list: [], run: shelf("wawa"), // [{id, n, pics, top}], newest first: enough for the screen, the rest is read when one is opened
   brief: (x) => { const p = x.rows.filter((r) => mine(r.r)).map((r) => r.r.price); return { id: x.id, n: x.rows.length, pics: x.rows.slice(0, 4).map((r) => r.mini || r.thumb), top: p.length ? Math.max(...p) : 0 }; },
   async load() { try { this.list = ((await this.run("readonly", (s) => s.getAll())) || []).sort((a, b) => b.id - a.id).map(this.brief); if (screen === "home") draw(); } catch { /* no storage: the app works without the past */ } },
   async put(x) { this.list = [this.brief(x), ...this.list.filter((y) => y.id !== x.id)].sort((a, b) => b.id - a.id); const old = this.list.splice(PAST); try { await this.run("readwrite", (s) => { s.put(x); old.forEach((y) => s.delete(y.id)); }); } catch { /* full or not there */ } },
   async show(id) { let x; try { x = await this.run("readonly", (s) => s.get(id)); } catch { /* told below */ } if (!x) { note = "เปิดผลเก่าไม่ได้"; return draw(); }
-    scanId++; scanning = false; img = null; boxes = []; scanT = x.id; rows = x.rows; rows.forEach((r) => { if (!kept.some((k) => k.id === idOf(r))) r.tick = false; else if (r.tick === false) delete r.tick; }); sort = { by: "price", dir: -1 }; note = ""; fromPast = true; go("table"); rows.forEach((r) => fill(r, () => rows.includes(r))); },
+    scanId++; scanning = false; img = null; boxes = []; scanT = x.id; rows = x.rows; rows.forEach((r) => { if (r.old) return; if (!kept.some((k) => k.id === idOf(r))) r.tick = false; else if (r.tick === false) delete r.tick; }); sort = { by: "price", dir: -1 }; note = ""; fromPast = true; go("table"); rows.forEach((r) => fill(r, () => rows.includes(r))); },
   /** Scans from before everything was kept (30 Dec 2026): what they matched exactly goes to the table once, without a search. A dear one with its tick off was taken out by hand (the app ticked those by itself) and stays out. */
   async late() {
     if (localStorage.getItem("late")) return; await known.sync(true); let all; try { all = await this.run("readonly", (s) => s.getAll()); } catch { return; }
@@ -319,7 +347,7 @@ const PAST = 30, past = {
         const id = idOf(row, x.id); if (!row.r || row.old || !row.big || kept.some((k) => k.id === id) || baseOf(row.r) !== "ตัวตรง" || (row.tick === false && judge(row.r, S.hot).k === "high")) continue;
         const small = await (await fetch(row.big)).blob(); let hit = null; try { row.sig = await workers().one().call("sign", { blob: small }); hit = await known.find(row.sig, small); } catch { /* put in as a new one */ }
         if (rows.length || screen === "photo") return; // the owner is at work: the rest at the next start
-        if (hit) { row.old = hit.t; row.oldPic = hit.pic; row.set = hit.own; seen = true; continue; }
+        if (hit) { row.oid = hit.id; row.old = hit.t; row.oldPic = hit.pic; row.set = hit.own; seen = true; continue; }
         kept.push(lineFor(row, id, x.id, cellsOf(row, x.id))); store2(); await known.put(row, id, x.id).catch(() => {});
       }
       if (seen) await this.run("readwrite", (s) => { s.put(x); }).catch(() => {});
@@ -356,7 +384,7 @@ const boxHtml = (list, k, edit) => list.map((b, i) => `<div class="box${edit && 
 const VIEW = {
   home: () => `<div class="screen"><div class="bar">${leftHtml()}<b></b><button class="icon" data-a="settings">ตั้งค่า</button></div>${note ? `<div class="note">${esc(note)}</div>` : ""}
     <div class="home"><div class="grow"><h1>ถ่ายของหลายชิ้น<br>แล้วดูราคาทีเดียว</h1><p>วางของให้เห็นเต็มชิ้น ไม่ทับกัน<br>แอปข้ามไม้บรรทัดกับป้ายชื่อให้เอง</p><p><b>มีกล่องหรือซอง?</b> ถ่ายด้านที่มีบาร์โค้ด ผลจะตรงกว่า</p></div>
-    <button class="big" data-a="cam">ถ่ายรูป</button><button class="big alt" data-a="pick">เลือกรูปในเครื่อง</button>${past.list.length ? `<button class="big alt" data-a="past">ผลที่ส่องไว้แล้ว <small>เปิดดูซ้ำได้ ไม่เสียโควตา</small></button>` : ""}${kept.length ? keptBtn() : ""}<div class="quota">${quotaText() || "&nbsp;"}</div></div></div>`,
+    <button class="big" data-a="cam">ถ่ายรูป</button><button class="big alt" data-a="pick">เลือกรูปในเครื่อง</button>${past.list.length ? `<button class="big alt" data-a="past">ผลที่ส่องไว้แล้ว <small>30 ครั้งล่าสุดของเครื่องนี้</small></button>` : ""}${sendErr || full ? keptBtn() : ""}${S.sheet && !S.name ? `<button class="icon" data-a="settings" style="width:100%">ตั้งชื่อเครื่องนี้ ตารางจะได้บอกว่าใครส่อง</button>` : ""}<div class="quota">${quotaText() || "&nbsp;"}</div></div></div>`,
   photo: () => {
     if (!img) return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>กำลังหาชิ้นของ…</b>${leftHtml()}</div><div class="stage"><img src="${shot}" alt="รูปที่ถ่าย" style="max-width:100%;max-height:${innerHeight - 330}px;display:block;margin:auto"></div><div class="foot"><div class="hint"><span class="wait">รอสักครู่</span></div></div></div>`;
     const k = fit(innerWidth - 12, innerHeight - 330), n = boxes.length;
@@ -372,9 +400,9 @@ const VIEW = {
     return `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ ${fromPast ? "กลับ" : "ถ่ายใหม่"}</button><b>${left ? `ค้นอยู่ เหลือ ${left} ชิ้น` : scanning ? "กำลังตรวจให้ครบ…" : `เสร็จแล้ว ${rows.length} ชิ้น`}</b>${leftHtml()}</div>
     ${errs.length && (left || scanning) ? `<div class="note ok">เน็ตหรือเว็บตอบช้า เดี๋ยวแอปลองใหม่ให้เองตอนท้าย</div>` : errs.map((e) => `<div class="note">${esc(e)}</div>`).join("")}${errs.length && !left && !scanning && img ? `<div style="padding:0 10px 8px"><button class="icon" data-a="retry" style="width:100%">ลองใหม่เฉพาะชิ้นที่ยังไม่ครบ</button></div>` : ""}
     ${img && rows.length > 3 ? `<div class="mini"><div class="photo" style="width:${img.width * k}px;height:${img.height * k}px"><img src="${img.url}" alt="" width="${img.width * k}" height="${img.height * k}">${boxHtml(rows.map((r) => r.b), k)}</div></div>` : ""}
-    ${rows.length > 2 ? `<div class="sort"><span>เรียง</span>${by("price", "ราคา")}${by("sale", "ยังขายอยู่")}${by("count", "จำนวน")}</div>` : ""}<table class="cards"><tbody>${sorted().map(rowHtml).join("")}</tbody></table><div class="quota" style="padding:14px">แอปเก็บทุกชิ้นลงตารางให้แล้ว ครั้งหน้าเจอชิ้นเดิมจะได้ไม่เสียโควตา ชิ้นไหนไม่อยากเก็บ แตะเอาออกได้</div>${left || scanning ? "" : `<div style="padding:0 10px 24px">${keptBtn()}</div>`}</div>`;
+    ${rows.length > 2 ? `<div class="sort"><span>เรียง</span>${by("price", "ราคา")}${by("sale", "ยังขายอยู่")}${by("count", "จำนวน")}</div>` : ""}<table class="cards"><tbody>${sorted().map(rowHtml).join("")}</tbody></table><div style="height:24px"></div></div>`;
   },
-  past: () => `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>ผลที่ส่องไว้แล้ว</b>${leftHtml()}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}<div class="tip">เปิดดูซ้ำกี่ครั้งก็ได้ ไม่เสียโควตา เก็บ ${PAST} ครั้งล่าสุดไว้ในมือถือ</div>
+  past: () => `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>ผลที่ส่องไว้แล้ว</b>${leftHtml()}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}<div class="tip">${PAST} ครั้งล่าสุดที่ส่องด้วยเครื่องนี้ แตะเพื่อดูผลเต็ม ไม่เสียโควตา</div>
     <div class="list">${past.list.map((x) => `<button class="scan" data-past="${x.id}"><b>${new Date(x.id).toLocaleString("th-TH-u-ca-gregory", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</b><small>${x.n} ชิ้น${x.top ? ` แพงสุด ${yen(x.top)}` : ""}</small><span>${x.pics.map((p) => `<img src="${esc(p || "")}" alt="">`).join("")}</span></button>`).join("")}</div></div>`,
   item: () => itemHtml(rows[open]),
   kept: () => `<div class="screen"><div class="bar"><button class="icon" data-a="back">‹ กลับ</button><b>เก็บไว้ ${kept.length} ชิ้น</b>${leftHtml()}</div>${note ? `<div class="note ok">${esc(note)}</div>` : ""}${full ? `<div class="note">ที่เก็บในมือถือเต็ม ส่งเข้า Google Sheets แล้วล้างรายการก่อน</div>` : ""}
@@ -385,7 +413,8 @@ const VIEW = {
     <label for="r">1 เยน = กี่บาท</label><input class="field" id="r" type="number" inputmode="decimal" step="0.001" value="${S.rate}">
     <label for="h">ไฮไลต์ชิ้นที่ขายได้ตั้งแต่กี่เยน</label><small>ตอนนี้เท่ากับ ${thb(S.hot)}</small><input class="field" id="h" type="number" inputmode="numeric" step="100" value="${S.hot}">
     <label for="g">ลิงก์ Google Sheets</label><small>${S.sheet ? `${sheetIs().name ? `ต่ออยู่กับชีตชื่อ <b class="sheet">${esc(sheetIs().name)}</b>${known.n ? ` มีของที่เคยส่อง ${known.n.toLocaleString("en-US")} ชิ้นให้เทียบ` : ""}` : `ต่อไว้แล้ว ลิงก์ลงท้ายด้วย <b class="sheet">…${esc(S.sheet.slice(-11, -5))}/exec</b> ชื่อชีตจะขึ้นเมื่อวางโค้ดชีตรุ่นใหม่แล้ว`} วางลิงก์ใหม่เมื่ออยากเปลี่ยนเท่านั้น` : "ลิงก์ที่ลงท้ายด้วย /exec จากตอนตั้งค่าชีต ไม่ใส่ก็ใช้แอปได้"}</small><input class="field" id="g" type="url" autocomplete="off" placeholder="วางลิงก์ที่นี่">
-    <button class="big" data-a="save">บันทึก</button>
+    <label for="n">ชื่อเครื่องนี้</label><small>ไปอยู่ในช่อง "ส่องจากเครื่องไหน" ของตาราง ใส่ครั้งเดียวพอ</small><input class="field" id="n" maxlength="30" autocomplete="off" placeholder="เช่น เครื่องพี่" value="${esc(S.name)}">
+    <button class="big" data-a="save">บันทึก</button>${kept.length ? keptBtn() : ""}
     <details><summary>ตรวจระบบ</summary><button class="icon" data-a="check" style="width:100%">ตรวจทุกเว็บตอนนี้</button><div id="chk" style="padding:10px 0"></div><small>รุ่น ${env.version}${env.ota ? " (แก้ผ่านเน็ตแล้ว)" : ""}</small></details></div></div>`,
 };
 const fit = (w, h) => Math.min(w / img.width, Math.max(160, h) / img.height);
@@ -475,18 +504,27 @@ const bestOf = (r) => { const l = r.list.filter((i) => i.thumb && (i.pin || (!i.
 /** One card per item: the level, the owner's picture next to the one found, two prices, one tick. Reasons and lists are on the item's own page. */
 function rowHtml(row) {
   const r = row.r, own = mine(r), j = row.done ? judge(r, S.hot) : null, sp = j ? special(r, S.hot, row.story) : [], sure = own, l = r && !sure ? closest(r) : [], b = sure && bestOf(r), c = `--c:${color(row.i)}`;
-  const level = !row.done ? `<div class="lv"><i>${row.i + 1}</i><span class="wait">${own ? "กำลังตรวจราคา" : esc(row.state)}</span></div>` : r.errs?.length && !r.lens.length && !own ? `<div class="lv k-none"><i>${row.i + 1}</i>ค้นไม่ได้</div>` : `<div class="lv ${lvClass(row)}"><i>${row.i + 1}</i><b>${levelOf(row)}</b>${baseOf(r) || row.old ? `<small>${[baseOf(r), row.old ? "จากตาราง" : ""].filter(Boolean).join(" ")}</small>` : ""}</div>`;
+  const level = !row.done ? `<div class="lv"><i>${row.i + 1}</i><span class="wait">${own ? "กำลังตรวจราคา" : esc(row.state)}</span></div>` : r.errs?.length && !r.lens.length && !own ? `<div class="lv k-none"><i>${row.i + 1}</i>ค้นไม่ได้</div>` : asks(row).length ? `<div class="lv k-none"><i>${row.i + 1}</i><b>ลายนี้มีขายหลายแบบ</b>${row.old ? "<small>จากตาราง</small>" : ""}</div>` : `<div class="lv ${lvClass(row)}"><i>${row.i + 1}</i><b>${levelOf(row)}</b>${baseOf(r) || row.old ? `<small>${[baseOf(r), row.old ? "จากตาราง" : ""].filter(Boolean).join(" ")}</small>` : ""}</div>`;
   const shot = (url, pic, cap, cls = "") => `<a class="ph ${cls}" href="${web(url)}" target="_blank" rel="noreferrer noopener">${pic ? `<img src="${web(pic)}" alt="">` : ""}<em>${cap}</em></a>`, first = l[0], one = (x) => `<div class="near${x.m.sold === true ? " real" : x.m.sold === false ? " green" : ""}${x.pin ? " on" : ""}"><a href="${web(x.m.link)}" target="_blank" rel="noreferrer noopener" aria-label="${esc(x.m.title)}"><span class="ph">${x.m.thumb ? `<img src="${web(x.m.thumb)}" alt="">` : ""}</span><b>${isYen(x.m) ? yen(x.m.price) : "แตะดู"}</b><small>${stateL(x.m)}</small>${x.set ? `<small class="pack">ขายรวม</small>` : ""}</a>${row.done ? pinHtml(row, x.m.link, x.m.title) : ""}</div>`;
   const found = b ? shot(b.url, b.thumb, b.pin ? (b.pack ? "คุณเลือก (ขายพ่วง)" : "คุณเลือกตัวนี้") : r.recolor ? "ลายตรง คนละสี" : "ตัวที่เจอ รูปตรง", "yes") : first ? shot(first.m.link, first.m.thumb, "คล้ายที่สุด ยังไม่ยืนยัน", "maybe") : `<div class="ph no">${row.done ? "ไม่เจอรูปที่คล้าย" : ""}</div>`;
   const price = own ? pricesHtml(r) : first ? `<div class="sayp">${isYen(first.m) ? `ตัวที่คล้าย <b class="${first.m.sold === true ? "real" : first.m.sold === false ? "green" : ""}">${yen(first.m.price)}</b> ${thb(first.m.price)}` : "ตัวที่คล้าย ไม่มีราคาบอก แตะรูปเพื่อดู"} <span>${[stateL(first.m), first.set ? "ขายรวมหลายชิ้น" : ""].filter(Boolean).join(" ")}</span></div>` : "";
   const why = [sp.length ? `<span class="chip star">★ ควรดูเป็นพิเศษ</span> ${SPECIAL[sp[0].k](sp[0])[0]}` : own && j ? (j.k === "check" ? CHECK[j.by]?.[0] : "") : "", own && r.last && Date.now() - r.last > 365 * 864e5 ? "ราคาเก่า ขายล่าสุดเกิน 1 ปีแล้ว" : "", r && [...new Set((r.errs || []).map((e) => e.site).filter(Boolean))].map((x) => `ยังขาดข้อมูล ${esc(x)}`).join(" ")].filter(Boolean);
-  const pick = row.done && first ? `${pinHtml(row, first.m.link, first.m.title, `ใช่ตัวนี้แหละ`)}${l.length > 1 ? `<p>ไม่ใช่? ลองดูตัวอื่นที่คล้าย</p><div class="nears">${l.slice(1).map(one).join("")}</div>` : ""}` : row.done && row.pin?.length ? row.pin.slice(0, 1).map((u) => `<div class="two">${pinHtml(row, u, "")}${packHtml(row, u)}</div>`).join("") : "";
-  const on = row.done && ticked(row);
+  const ask = row.done ? asks(row) : [], open = row.done && !row.pin?.length && !row.none && !certain(row) && !failed(row), this1 = first ? [first.m.link, first.m.title] : b ? [b.url, b.name] : null, rest = first ? l.slice(1) : closest(r).filter((x) => x.m.link !== b?.url).slice(0, 3);
+  const pick = open ? `${this1 ? pinHtml(row, ...this1, `ใช่ตัวนี้แหละ`) : ""}${rest.length ? `<p>${this1 ? "ไม่ใช่? ลองดูตัวอื่นที่คล้าย" : "ตัวไหนเหมือนของในมือ"}</p><div class="nears">${rest.map(one).join("")}</div>` : ""}<div class="acts"><button class="nope" data-none="${row.i}">ไม่มีตัวไหนใช่<small>เก็บไว้ก่อน แบบยังไม่ยืนยัน</small></button>${lensBtn(row)}</div>` : row.done && row.pin?.length ? row.pin.slice(0, 1).map((u) => `<div class="two">${pinHtml(row, u, "")}${packHtml(row, u)}</div>`).join("") : "";
   return `<tr class="item${row.done ? "" : " soft"}${row.done && j.k === "high" ? " hot" : ""}" data-row="${row.i}" tabindex="0" aria-label="ชิ้นที่ ${row.i + 1}"><td style="${c}">${level}
-    <div class="duo"><div class="pic">${row.big || row.thumb ? `<img src="${row.big || row.thumb}" alt="">` : ""}<em>ของคุณ</em></div>${found}</div>
-    ${price}${why.length ? `<div class="sub why">${why.join("<br>")}</div>` : ""}${row.memT ? `<div class="sub">เคยเลือกตัวนี้ไว้ รอบนี้ไม่ใช้โควตา</div>` : ""}${oldHtml(row)}${pick}
-    ${row.done ? `<div class="two">${row.old && !on ? `<button class="tick" disabled>อยู่ในตารางแล้ว</button>` : `<button class="tick${on ? " on" : ""}" data-tick="${row.i}" role="checkbox" aria-checked="${on}" aria-label="เก็บชิ้นที่ ${row.i + 1} ลงตาราง">${on ? "☑ เก็บลงตารางแล้ว" : "☐ เก็บลงตาราง"}</button>`}<button class="more">ดูเพิ่ม ›</button></div>${!on && !row.old && before(row) ? `<div class="sub">เคยเก็บของแบบนี้ไว้แล้ว</div>` : ""}` : ""}</td></tr>`;
+    ${row.old ? oldHtml(row) : ""}${ask.length ? `<div class="kinds"><p>ของในมือเป็นแบบไหน</p><div>${ask.map((k) => `<button data-kind="${esc(k)}" data-of="${row.i}">${THING[k] || esc(k)}</button>`).join("")}</div></div>` : ""}<div class="duo"><div class="pic">${row.big || row.thumb ? `<img src="${row.big || row.thumb}" alt="">` : ""}<em>ของคุณ</em></div>${found}</div>
+    ${ask.length ? `<div class="sub">เลือกแบบก่อน แล้วราคาจะขึ้นตรงนี้</div>` : price}${why.length && !ask.length ? `<div class="sub why">${why.join("<br>")}</div>` : ""}${row.memT ? `<div class="sub">เคยเลือกตัวนี้ไว้ รอบนี้ไม่ใช้โควตา</div>` : ""}${pick}
+    ${row.done ? `${row.old ? againHtml(row) : savedHtml(row)}${row.old && img ? "" : `<div><button class="more">ดูเพิ่ม ›</button></div>`}` : ""}</td></tr>`;
 }
+/** Where the thing stands in the table, and the way out when the app took the wrong one for it. */
+function savedHtml(row) {
+  const on = ticked(row), fix = certain(row) && !row.pin?.length && row.r.base ? `<button data-wrong="${row.i}">ไม่ใช่ตัวนี้</button>` : row.none ? `<button data-none="${row.i}">เลือกใหม่</button>` : "";
+  return on ? `<div class="saved"><b>✓ ลงตารางแล้ว${row.none ? " (ยังไม่ยืนยัน)" : ""}</b>${fix}</div>` : certain(row) || row.pin?.length ? `<div class="saved off"><button data-tick="${row.i}">เก็บลงตาราง</button>${fix}</div>` : failed(row) ? "" : `<div class="saved off"><span>ยังไม่ลงตาราง จนกว่าจะเลือก</span></div>`;
+}
+/** In the table already: the old answer is free, today's price costs one search, and only once the owner has chosen it. */
+const againHtml = (row) => img ? `<div class="pick2"><button class="more">ดูข้อมูลเก่า<small>ไม่เสียโควตา</small></button><button class="fresh" data-anew="${row.i}">ส่องใหม่ ดูราคาวันนี้<small>ใช้ 1 โควตา${quota ? ` เหลือ ${quota.left}` : ""}</small></button></div><div class="acts"><button class="nope" data-anew="${row.i}" data-other="1">ไม่ใช่ชิ้นเดียวกัน ส่องเป็นชิ้นใหม่<small>ใช้ 1 โควตา</small></button></div>` : "";
+/** A miss need not cost another search: the Google app on the phone looks at the same picture for nothing. */
+const lensBtn = (row) => (phoneLens() && row.thumb ? `<button class="nope" data-lens="${row.i}">ส่องเองใน Google Lens<small>เปิดแอป Google ให้ ไม่เสียโควตา</small></button>` : "");
 /** Colour of the level: the same five words get the same colours everywhere. */
 const lvClass = (row) => ({ [LEVEL.high]: "k-high", [LEVEL.low]: "k-low", [LEVEL.dear]: "k-up", [LEVEL.cheap]: "k-down" })[levelOf(row)] || "k-none";
 /** Two boxes that open their lists: what it sold for, and the cheapest one on sale now. */
@@ -575,8 +613,7 @@ function sitesHtml(r) {
 const cutHtml = (row) => !row.r.base || !row.r.list.length ? "" : cut ? `<div class="cutbar"><span>แตะรูปที่ไม่ใช่ชิ้นนี้${row.no?.length ? ` ตัดไป ${row.no.length}` : ""}</span>${row.no?.length ? `<button class="icon" data-a="uncut">เอากลับ</button>` : ""}<button class="icon done" data-a="cut">เสร็จแล้ว</button></div>`
   : `<div class="cutask"><button class="icon" data-a="cut">มีรูปที่ไม่ใช่ชิ้นนี้? ตัดออก${row.no?.length ? ` (ตัดไปแล้ว ${row.no.length})` : ""}</button></div>`;
 function holdHtml(row) {
-  const on = ticked(row), b = before(row); if (row.old && !on) return "";
-  return `<div class="hold${on ? " on" : ""}"><button data-tick="${row.i}" role="checkbox" aria-checked="${on}">${on ? "☑ เก็บลงตารางแล้ว" : "☐ เก็บลงตาราง"}</button>${sawHtml(row)}${b ? `<small>เคยเก็บชิ้นนี้ไว้เมื่อ ${dmy(b.t)}</small>` : ""}</div>`;
+  const b = before(row); return `<div class="hold${ticked(row) ? " on" : ""}">${row.old ? againHtml(row).replace(/<button class="more">.*?<\/button>/, "") : savedHtml(row)}${row.done && !row.old && !row.pin?.length && !row.none && !certain(row) && !failed(row) ? `<button class="nope" data-none="${row.i}">ไม่มีตัวไหนใช่<small>เก็บไว้ก่อน แบบยังไม่ยืนยัน</small></button>` : ""}${sawHtml(row)}${b ? `<small>เคยเก็บชิ้นนี้ไว้เมื่อ ${dmy(b.t)}</small>` : ""}</div>`;
 }
 function itemHtml(row) {
   const r = row.r || { status: "none", list: [], lens: [], errs: [], title: "" }, L = r.list, own = mine(r), sp = row.done ? special(r, S.hot, row.story) : [], q = r.query || r.title, one = L.filter((i) => !i.other && !i.lot && !i.kin), lot = L.filter((i) => i.lot).sort((a, b) => (b.pts >= 8) - (a.pts >= 8) || b.price - a.price), sold = one.filter((i) => i.sold).sort((a, b) => b.price - a.price), sale = one.filter((i) => !i.sold).sort((a, b) => a.price - b.price);
@@ -631,12 +668,13 @@ const DO = {
   cam: () => pickFile(true), pick: () => pickFile(false), back, settings: () => { note = ""; go("settings"); known.sync(true); }, search: searchAll,
   lens: async () => { const row = rows[open]; try { const jpg = img && row.b ? await dataUrl(await crop(row.b, 1000)) : row.big || row.thumb; await phoneLens().open({ jpg: jpg.split(",")[1] }); } catch { note = "เปิด Google Lens ไม่ได้ มือถือเครื่องนี้อาจไม่มีแอป Google"; go("item"); } },
   past: () => { note = ""; go("past"); }, kept: () => { note = ""; go("kept"); }, send: () => { sendErr = ""; send(); draw(); }, copy: async () => { note = (await copyTable()) ? `คัดลอก ${kept.length} ชิ้นแล้ว เปิด Google Sheets แตะช่องแรก แล้วกดวาง` : "คัดลอกไม่สำเร็จ ลองอีกครั้ง"; draw(); scrollTo(0, 0); },
-  wipe: () => { if (!wipe) { wipe = true; return draw(); } wipe = false; kept = kept.filter((k) => (rows.length && k.scan === scanT) || (S.sheet && !k.sent)); store2(); draw(); },
+  wipe: () => { if (!wipe) { wipe = true; return draw(); } wipe = false; kept = kept.filter((k) => (rows.length && k.t === scanT) || (S.sheet && !k.sent)); store2(); draw(); },
   add: () => { const s = 0.3 * Math.min(img.width, img.height); boxes.push({ x: (img.width - s) / 2, y: (img.height - s) / 2, w: s, h: s }); sel = boxes.length - 1; note = ""; draw(); },
   solo: () => { if (sel >= 0) { boxes = [boxes[sel]]; sel = 0; draw(); } },
   del: () => { if (sel >= 0) { boxes.splice(sel, 1); sel = -1; draw(); } },
-  save: () => { const v = (id) => root.querySelector(id).value.trim(); if (v("#k")) localStorage.setItem("serpKey", v("#k").replace(/\s/g, "")); if (Number(v("#r")) > 0) localStorage.setItem("rate", v("#r")); if (Number(v("#h")) === HOT) localStorage.removeItem("hot"); else if (Number(v("#h")) > 0) localStorage.setItem("hot", v("#h")); const g = v("#g"); if (g && !sheet.ok(g)) { note = "ลิงก์ Google Sheets ไม่ถูก ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec"; document.activeElement?.blur(); return draw(); } if (g && g !== S.sheet) { localStorage.setItem("sheet", g); kept.forEach((k) => (k.sent = false)); gone = []; sendErr = ""; store2(); known.sync(true); } note = ""; quota = null; refreshQuota(); back(); },
-  anew: () => { const row = rows[open]; Object.assign(row, { fresh: true, old: 0, oldPic: "", set: 0, keep: null, pin: [], packs: {}, memo: "", mem: undefined, memT: 0, no: [], story: null, done: false, r: null, raw: null, state: "กำลังดูว่าคืออะไร…" }); draw(); one(row, scanId).then(() => { save(); refreshQuota(); }); },
+  save: () => { const v = (id) => root.querySelector(id).value.trim(); if (v("#k")) localStorage.setItem("serpKey", v("#k").replace(/\s/g, "")); if (Number(v("#r")) > 0) localStorage.setItem("rate", v("#r")); if (Number(v("#h")) === HOT) localStorage.removeItem("hot"); else if (Number(v("#h")) > 0) localStorage.setItem("hot", v("#h")); localStorage.setItem("phone", v("#n").slice(0, 30)); const g = v("#g"); if (g && !sheet.ok(g)) { note = "ลิงก์ Google Sheets ไม่ถูก ต้องขึ้นต้นด้วย https://script.google.com และลงท้ายด้วย /exec"; document.activeElement?.blur(); return draw(); } if (g && g !== S.sheet) { localStorage.setItem("sheet", g); kept.forEach((k) => (k.sent = false)); gone = []; sendErr = ""; store2(); known.sync(true); } note = ""; quota = null; refreshQuota(); back(); },
+  /** Today's price for something in the table: its own row takes the new price, day and phone. other = it is not that thing after all, so it gets a row of its own. */
+  anew: (other) => { const row = rows[open], keepIt = row.old && other !== true; Object.assign(row, { fresh: true, oid: keepIt ? row.oid : "", loose: keepIt && row.loose, old: 0, oldPic: "", by: "", keep: null, mem: undefined, memT: 0, story: null, done: false, r: null, raw: null, none: false, tick: undefined, state: "กำลังดูว่าคืออะไร…", ...(keepIt ? {} : { pin: [], packs: {}, memo: "", no: [], kind: "", set: 0 }) }); draw(); one(row, scanId).then(() => { save(); refreshQuota(); }); },
   again: () => { const row = rows[open], q = root.querySelector("#q").value.trim(); if (!q) return; document.activeElement?.blur(); row.done = false; row.r = null; row.no = []; row.pin = []; row.story = null; row.state = "กำลังหาราคา…"; draw(); one(row, scanId, q).then(save); },
   story: () => { const row = rows[open]; tell(row, scanId).then(() => { save(); refreshQuota(); }); }, cut: () => { cut = !cut; draw(); }, uncut: () => strike([]),
   retry: async () => { rested(); scanning = true; const me = scanId, again = rows.filter((r) => !r.old && r.r?.errs?.length); again.forEach((r) => { r.done = false; r.r = null; r.state = "รอคิว…"; }); draw(); await lanes(again, 5, (r) => one(r, me)); if (me === scanId) { scanning = false; draw(); save(); refreshQuota(); } },
@@ -647,12 +685,29 @@ const DO = {
 };
 const pinned = (row, r) => { if (!row.pin?.length) return r; row.raw = r; return pin(r, row.pin, row.packs); };
 /** The answer before anything was pointed at; a scan opened again rebuilds it from its listings. */
-const unpinned = (row) => !row.pin?.length ? row.r : row.raw || (row.r.base ? without(row.r, row.no || []) : row.r);
-function strike(l) { const row = rows[open]; row.no = l; row.r = pinned(row, without(row.r, l)); draw(); save(); }
+const unpinned = (row) => !row.pin?.length ? row.r : row.raw || trimmed(row, row.r);
+/** The answer without what the owner struck out and without other kinds of goods. */
+const trimmed = (row, r) => { const out = [...(row.no || []), ...(row.kind ? otherSorts(r, row.kind) : [])]; return r.base && (out.length || row.r === r) ? without(r, out) : r; };
+function strike(l) { const row = rows[open]; row.no = l; row.r = pinned(row, trimmed(row, row.r)); draw(); save(); }
+/** "Not this one": every listing the app took for it is struck out, until none is left that it would call the same thing. The owner then picks from the look-alikes. */
+function wrong(row) {
+  row.none = false; row.tick = row.old ? false : undefined; row.pin = []; row.raw = null; if (row.r.base) row.r = trimmed(row, row.r);
+  for (let k = 0; k < 6 && mine(row.r) && row.r.base; k++) { const l = [...row.r.list.filter((i) => i.sure || i.look || i.used || i.pts >= 8).map((i) => i.url), ...row.r.lens.filter((m) => m.same).map((m) => m.link)], n = new Set([...(row.no || []), ...l]); if (n.size === (row.no || []).length) break; row.no = [...n]; row.r = trimmed(row, row.r); }
+  if (mine(row.r)) row.r = { ...row.r, status: "none", from: "", why: "", price: null, sale: null, sold: null, recolor: false, kinds: null, lines: null, list: row.r.list.map((i) => ({ ...i, sure: false, look: false, used: false })) }; // a price that rests on something else than listings
+  draw(); save(); fill(row, () => rows.includes(row));
+}
+/** None of the look-alikes is it: kept as unsettled, so it is not forgotten. A second tap opens the choice again. */
+function noneOf(row) { row.none = !row.none; row.tick = row.none ? true : row.oid && !row.loose ? undefined : false; draw(); save(); }
+/** The same drawing is sold as several kinds of goods; the owner knows which one is in hand. */
+function choose(row, kind) { row.kind = kind; row.r = trimmed(row, row.r); if (row.old) row.tick = true; draw(); save(); }
 /** "This is the one": the listing or page the owner points at gives this item's price and link from now on, here and in the table, and puts the item there (30 Dec 2026). A second tap takes the choice back, the item stays. */
 function point(row, url) {
-  const was = row.pin || [], bare = unpinned(row); row.pin = was.includes(url) ? was.filter((u) => u !== url) : [...was, url]; row.r = pinned(row, bare); if (row.old || (row.pin.includes(url) && !ticked(row))) row.tick = true; draw(); save(); picks.keep(row);
-  const m = bare.lens.find((x) => x.link === url); if (m && row.pin.includes(url) && !isYen(m) && !m.ask && shopPage(m)) ask(m).then(() => { if (row.pin?.includes(url) && rows.includes(row)) { row.r = pinned(row, row.raw || row.r); draw(); save(); picks.keep(row); } }, () => {});
+  const was = row.pin || [], bare = unpinned(row); row.pin = was.includes(url) ? was.filter((u) => u !== url) : [...was, url]; row.r = pinned(row, bare); row.none = false; row.tick = row.pin.length || (row.oid && !row.loose) ? true : row.old ? false : undefined; draw(); save(); picks.keep(row);
+  priced(row, url);
+}
+/** A page the owner picked says its price only when it is read. */
+function priced(row, url) {
+  const m = (row.raw || row.r).lens.find((x) => x.link === url); if (m && row.pin.includes(url) && !isYen(m) && !m.ask && shopPage(m)) ask(m).then(() => { if (row.pin?.includes(url) && rows.includes(row)) { row.r = pinned(row, row.raw || row.r); draw(); save(); picks.keep(row); } }, () => {});
 }
 function pickFile(cam) { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (cam) i.setAttribute("capture", "environment"); i.style.display = "none"; i.id = cam ? "fcam" : "fpick"; document.getElementById(i.id)?.remove(); document.body.append(i); i.onchange = () => { openPhoto(i.files[0]); i.remove(); }; i.click(); }
 
@@ -665,7 +720,8 @@ export async function start(e) {
     const old = ev.target.closest("[data-past]"); if (old) return past.show(Number(old.dataset.past));
     const pn = ev.target.closest("[data-pin]"); if (pn) return point(rows[pn.dataset.of ?? open], pn.dataset.pin);
     const pk = ev.target.closest("[data-pack]"); if (pk) { const row = rows[pk.dataset.of], u = pk.dataset.pack; row.packs = { ...row.packs, [u]: pk.getAttribute("aria-checked") !== "true" }; row.r = pinned(row, unpinned(row)); draw(); picks.keep(row); return save(); }
-    const an = ev.target.closest("[data-anew]"); if (an) { open = Number(an.dataset.anew); return DO.anew(); }
+    const an = ev.target.closest("[data-anew]"); if (an) { open = Number(an.dataset.anew); return DO.anew(an.dataset.other === "1"); }
+    const wr = ev.target.closest("[data-wrong]"), nn = ev.target.closest("[data-none]"), kd = ev.target.closest("[data-kind]"), gl = ev.target.closest("[data-lens]"); if (wr) return wrong(rows[wr.dataset.wrong]); if (nn) return noneOf(rows[nn.dataset.none]); if (kd) return choose(rows[kd.dataset.of], kd.dataset.kind); if (gl) { open = Number(gl.dataset.lens); return DO.lens(); }
     const tk = ev.target.closest("[data-tick]"), dr = ev.target.closest("[data-drop]"); if (tk) { const row = rows[tk.dataset.tick]; row.tick = !ticked(row); row.saw = false; if (row.tick && byApp(row)) delete row.tick; save(); return draw(); }
     const sw = ev.target.closest("[data-saw]"); if (sw) { const row = rows[sw.dataset.saw]; row.saw = !row.saw; save(); return draw(); }
     if (dr) { const id = dr.dataset.drop, row = rows.find((r) => idOf(r) === id); if (row) row.tick = false; kept = kept.filter((k) => k.id !== id); gone.push(id); known.forget(id); store2(); if (row) save(); return draw(); }

@@ -146,6 +146,14 @@ export function without(r, urls) {
   return { ...verdict(items.filter((i) => !out.has(i.url)), kw, m), again: r.again, shops: shops.filter((s) => !out.has(s.url)), query: r.query, lens: r.via === "jan" ? [] : m, errs: r.errs, via: r.via, base: r.base };
 }
 
+/** One drawing sold as several kinds of goods (a wall scroll, a clear file): the kinds whose pictures all show this very thing, most listings first. One or none = nothing to ask. */
+export function sorts(r) {
+  const n = {}; for (const i of r?.list || []) { const k = (i.sure || exact(i)) && !isLot(i.name) && !isMixed(i.name) && typeOf(i.name); if (k) n[k] = (n[k] || 0) + 1; }
+  const all = Object.values(n).reduce((a, b) => a + b, 0), l = Object.keys(n).filter((k) => n[k] > 1 || all < 4).sort((a, b) => n[b] - n[a]).slice(0, 4); return l.length > 1 ? l : [];
+}
+/** Every listing and page of another kind than the one in the owner's hand, to be left out by without(). */
+export const otherSorts = (r, kind) => r.base ? [...r.base.items.map((i) => [i.url, i.name]), ...r.base.matches.map((m) => [m.link, m.title])].filter(([, t]) => { const k = typeOf(t); return k && k !== kind; }).map(([u]) => u) : [];
+
 /** One barcode for every kind in the series: it names the series, not which one is in the bag. */
 const MANY = /くじ|ガシャポン|ガチャ|カプセル|トレーディング|ランダム|ブラインド|食玩|エッグ|\bbox\b|ボックス|全\s*\d+\s*種|コレクション|コレクタブル|ワーコレ|アソート|第\s*\d+\s*弾|【\d{1,3}】/i;
 /** What sellers who wrote this barcode down are selling: {own (their listings), matches (the same, as picture-search answers)}, or null when nobody did or it covers many kinds. */
