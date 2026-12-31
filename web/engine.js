@@ -146,6 +146,13 @@ export function without(r, urls) {
   return { ...verdict(items.filter((i) => !out.has(i.url)), kw, m), again: r.again, shops: shops.filter((s) => !out.has(s.url)), query: r.query, lens: r.via === "jan" ? [] : m, errs: r.errs, via: r.via, base: r.base };
 }
 
+/** The other listings of the very thing the owner picked: Mercari, Yahoo and Rakuma are searched by its name and its picture, and only what shows the same picture and is no other kind of goods counts. Costs no Lens search.
+ *  m = {title, link, thumb, site}, job = {blob, small, cmp} made from the picked listing's picture. */
+export async function twins(m, job) {
+  const r = await lookup({ ...job, deep: true, matches: [m] }), kind = typeOf(m.title);
+  return { list: r.list.filter((i) => i.sure && !i.lot && !i.other && !i.recolor && !isLot(i.name) && i.price > 0 && i.url !== m.link && (!kind || !typeOf(i.name) || typeOf(i.name) === kind)), errs: r.errs.filter((e) => !e.page) };
+}
+
 /** One drawing sold as several kinds of goods (a wall scroll, a clear file): the kinds whose pictures all show this very thing, most listings first. One or none = nothing to ask. */
 export function sorts(r) {
   const n = {}; for (const i of r?.list || []) { const k = (i.sure || exact(i)) && !isLot(i.name) && !isMixed(i.name) && typeOf(i.name); if (k) n[k] = (n[k] || 0) + 1; }
@@ -335,12 +342,13 @@ export function closest(r) {
   return [...pins, ...pick.sort((a, b) => (b === best) - (a === best) || rank(a) - rank(b) || a.n - b.n)].slice(0, Math.max(4, pins.length));
 }
 /** The owner looked and said "this is the one" about listings or pages of any kind: those give the answer, with whatever a matching picture proved before. A parcel they picked keeps its price, marked as a parcel;
- *  `packs` = {link: yes/no}, their own word on that, since a second photo often shows what the title leaves out. */
-export function pin(r, urls, packs = {}) {
+ *  `packs` = {link: yes/no}, their own word on that, since a second photo often shows what the title leaves out.
+ *  `more` = listings found afterwards by the picked one's own picture (twins): they count as the same item. */
+export function pin(r, urls, packs = {}, more = []) {
   const on = new Set(urls), yes = { sure: true, pin: true, lot: false, other: undefined, recolor: false, alike: false, kin: false }, got = (r.list || []).filter((i) => on.has(i.url)).map((i) => ({ ...i, ...yes, pack: packs[i.url] ?? (!!i.lot || isLot(i.name)), used: i.sold }));
   for (const m of r.lens || []) if (on.has(m.link) && !got.some((i) => i.url === m.link)) got.push({ id: m.link, src: { Mercari: "mercari", "Yahoo Japan": "yahoo", Rakuma: "rakuma" }[shopOf(m)] || "", site: m.site, name: m.title, url: m.link, thumb: m.thumb, price: isYen(m) ? m.price : 0, sold: m.sold === true, at: m.at, pts: m.pts ?? -1, ...yes, pack: packs[m.link] ?? isLot(m.title), used: m.sold === true });
-  if (!got.length) return r; const proven = r.status === "real" || r.status === "sale", rest = (r.list || []).filter((i) => !on.has(i.url)).map((i) => (proven ? i : { ...i, sure: false, look: false, used: false }));
-  const all = [...got, ...(proven ? rest.filter((i) => i.sure && !i.lot) : [])].filter((i) => i.price > 0), single = all.filter((i) => !i.pack), l = single.length ? single : all, sold = l.filter((i) => i.sold), sale = l.filter((i) => !i.sold), use = sold.length ? sold : sale, p = use.map((i) => i.price), by = (src) => sale.filter((i) => i.src === src).length;
+  if (!got.length) return r; const proven = r.status === "real" || r.status === "sale", twin = new Set(more.map((i) => i.url)), rest = [...more.filter((i) => !on.has(i.url)), ...(r.list || []).filter((i) => !on.has(i.url) && !twin.has(i.url)).map((i) => (proven ? i : { ...i, sure: false, look: false, used: false }))];
+  const all = [...got, ...rest.filter((i) => i.sure && !i.lot && !i.other && !i.recolor)].filter((i) => i.price > 0), single = all.filter((i) => !i.pack), l = single.length ? single : all, sold = l.filter((i) => i.sold), sale = l.filter((i) => !i.sold), use = sold.length ? sold : sale, p = use.map((i) => i.price), by = (src) => sale.filter((i) => i.src === src).length;
   const out = { ...r, from: "pin", why: "pin", list: [...got, ...rest], title: got[0].name, sale: null, sold: null, soldN: sold.length, price: null, status: "none", low: null, high: null, q1: undefined, q3: undefined, unsure: false, choose: false, kinds: null, lines: null, rare: null, past: null, parcel: null, recolor: false, unknown: false, pack: !single.length, offers: sale.length, saleSure: sale.length > 0, saleFrom: "photo", saleN: { mercari: by("mercari"), yahoo: by("yahoo"), rakuma: by("rakuma"), look: by(""), name: 0 } };
   if (!l.length) return out; const cheap = sale.reduce((a, b) => (!a || b.price < a.price ? b : a), null);
   return { ...out, status: sold.length ? "real" : "sale", sale: cheap, sold: sold.reduce((a, b) => (!a || b.price > a.price ? b : a), null), price: sold.length ? median(sold) : cheap.price, low: Math.min(...p), high: Math.max(...p), last: Math.max(0, ...sold.map((i) => i.at || 0)) };
