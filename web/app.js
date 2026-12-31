@@ -181,10 +181,12 @@ function cellsOf(row, at = scanT) {
 }
 /** The 14 columns of the sheet from script 4 on (31 Dec 2026). Prices and dates are real numbers with their own look, so any heading sorts them; what was not found counts as 0 and an unsettled thing stays empty, which every sort puts last. */
 const mon = (i) => new Date(i.at).toLocaleDateString("th-TH-u-ca-gregory", { month: "short", year: "2-digit" }), money = (n, tail = "") => ({ n: Math.round(n), f: `"${yen(n)} (${thb(n)})${tail && ` ${tail}`}"` }), NONE = { n: 0, f: '"ไม่พบ"' };
+/** How many were sold, the middle price and the lowest to the highest. p = the prices from low to high; when they are not all of the n known, or fewer than 3, there is no middle to speak of. */
+const soldText = (p, n = p.length) => { const m = p.length >> 1, mid = p.length === n && n > 2 && Math.round(p.length % 2 ? p[m] : (p[m - 1] + p[m]) / 2), ends = [...new Set([p[0], p[p.length - 1]])]; return [`${n} ชิ้น`, mid && ends.length > 1 && `กลาง ${yen(mid)} (${thb(mid)})`, ends.map(yen).join(" ถึง "), `(${[...new Set(ends.map(thb))].join(" ถึง ")})`].filter(Boolean).join("\n"); };
 function rowOf(row, at) {
   const r = row.r, ask = asks(row).length > 0, own = mine(r) && !ask, c = cellsOf(row, at), only = own ? itself(r) : [], went = only.filter((i) => i.sold).sort((a, b) => b.price - a.price), now = only.filter((i) => !i.sold).map((i) => i.price), last = went.filter((i) => i.at).sort((a, b) => b.at - a.at)[0] || (went.length === 1 ? went[0] : null), cell = (l, v) => (l ? v() : own ? NONE : "");
   return { "วันที่": { t: at, f: `"${new Date(at).toLocaleDateString("th-TH-u-ca-gregory", { day: "numeric", month: "short", year: "2-digit" })}"` }, "ของแบบไหน": c["ของแบบไหน"], "ระดับ": ask ? LEVEL.none : levelOf(row), "ขายแล้ว แพงสุด": cell(went.length, () => money(went[0].price)), "ขายล่าสุด": went.length && !last ? "" : cell(last, () => money(last.price, last.at ? mon(last) : "")),
-    "ขายแล้ว กี่ชิ้น": cell(went.length, () => [`${went.length} ชิ้น`, ...went.slice(0, 5).map((i) => `${yen(i.price)} (${thb(i.price)})${i.at ? ` ${mon(i)}` : ""}`), ...(went.length > 5 ? [`และอีก ${went.length - 5} ชิ้น`] : [])].join("\n")), "ยังขายอยู่ ถูกสุด": cell(now.length, () => money(Math.min(...now))), "ยังขายอยู่ แพงสุด": cell(now.length, () => money(Math.max(...now))),
+    "ขายแล้ว กี่ชิ้น": cell(went.length, () => soldText(went.map((i) => i.price).reverse())), "ยังขายอยู่ ถูกสุด": cell(now.length, () => money(Math.min(...now))), "ยังขายอยู่ แพงสุด": cell(now.length, () => money(Math.max(...now))),
     "ยืนยันแล้วหรือยัง": ask ? "ยังไม่ได้เลือกแบบ" : r.from === "pin" ? "คุณเลือกเอง" : certain(row) ? "ตรงตัว" : own && r.recolor ? "ลายตรง คนละสี" : "ยังไม่ยืนยัน", "ชื่อสินค้า": c["ชื่อสินค้า"], "ลิงก์สำหรับมือถือ": c["ลิงก์สำหรับมือถือ"], "ส่องจากเครื่องไหน": plain((row.old ? row.by : S.name) || ""),
     ...Object.fromEntries(["เก็บเพราะอะไร", "ช่วงราคา ¥", "ยังขายอยู่ กี่ชิ้น", "หลักฐาน", "ส่องซ้ำไหม", "ประกาศ 1", "ประกาศ 2", "ประกาศ 3", "สภาพตามประกาศ", "ประวัติ", "ราคากลาง ¥ (฿)", "ส่องใน Mercari", "ส่องใน Yahoo"].map((h) => [h, c[h]])) };
 }
@@ -212,14 +214,18 @@ function store2() {
 const forSheet = (k, now) => ({ id: k.id, t: k.t, only: k.only || undefined, pic: k.pic, cells: Object.fromEntries(Object.entries(now ? k.now : k.cells).map(([h, v]) => [h, v?.u ? `=HYPERLINK("${v.u.replace(/"/g, "%22")}","${v.t.replace(/"/g, "")}")` : typeof v === "number" || v?.f ? v : plain(v)])) });
 /** Lines put away by an earlier build have no new cells yet: made from the result this phone still holds. Where it is gone, the script turns the old words into the new cells. */
 async function renew() {
-  for (const k of kept) if (!k.now) try { const x = known.own.get(k.id), d = x && (await unsqueeze(x.data)); if (d?.r?.list) k.now = rowOf({ i: 0, old: k.t, by: d.by || "", ...d }, k.t); } catch { /* the old words stay */ }
+  const C = "ขายแล้ว กี่ชิ้น";
+  for (const k of kept) try {
+    const x = known.own.get(k.id), d = x && (await unsqueeze(x.data)), now = d?.r?.list && rowOf({ i: 0, old: k.t, by: d.by || "", ...d }, k.t); if (!k.now) { if (now) k.now = now; continue; }
+    const n = parseInt(k.now[C]); if (n > 0) k.now[C] = parseInt(now?.[C]) === n ? now[C] : soldText((k.cells[C].match(/¥[\d,]+/g) || []).map((v) => Number(v.replace(/\D/g, ""))).sort((a, b) => a - b), n); // the whole result where it is kept; otherwise what the older cell says, which holds the lowest and the highest
+  } catch { /* the old words stay */ }
   kept.forEach((k) => { if (k.now) { k.only = k.sent; k.sent = false; } }); // only = a row the owner has deleted by hand meanwhile does not come back
 }
 /** No signal in the warehouse is normal: whatever could not be sent stays marked and goes with the next try. */
 async function send() {
-  const now = sheetIs().ver >= 4, mark = () => `4 ${S.sheet.slice(-12)}`; if (sending || !S.sheet || (!gone.length && kept.every((k) => k.sent) && !(now && localStorage.getItem("looks") !== mark()))) return; sending = true; const url = S.sheet;
+  const now = sheetIs().ver >= 4, mark = () => `5 ${S.sheet.slice(-12)}`; if (sending || !S.sheet || (!gone.length && kept.every((k) => k.sent) && !(now && localStorage.getItem("looks") !== mark()))) return; sending = true; const url = S.sheet;
   try {
-    if (now && localStorage.getItem("looks") !== mark()) { await known.loaded; await renew(); await sheet.send(url, { v: 4, rate: S.rate, rows: [] }); localStorage.setItem("looks", mark()); put("kept", kept); } // the new script has just been pasted: the sheet is laid out anew, once
+    if (now && localStorage.getItem("looks") !== mark()) { await known.loaded; await renew(); await sheet.send(url, { v: 4, rate: S.rate, rows: [] }); localStorage.setItem("looks", mark()); put("kept", kept); } // the new script has just been pasted, or a new build words a cell differently (raise the number in mark): laid out and written anew, once
     while (S.sheet === url && (gone.length || kept.some((k) => !k.sent))) {
       const part = kept.filter((k) => !k.sent).slice(0, 8), was = part.map((k) => JSON.stringify([k.t, k.cells])), del = [...gone], done = () => { gone = gone.filter((g) => !del.includes(g)); part.forEach((k, n) => { const x = kept.find((y) => y.id === k.id); if (!x) gone.push(k.id); else if (JSON.stringify([x.t, x.cells]) === was[n]) { x.sent = true; delete x.only; } }); put("kept", kept); put("gone", gone); sendErr = ""; };
       if (now) { const a = part.filter((k) => k.now), b = part.filter((k) => !k.now); if (a.length || del.length) await sheet.send(url, { v: 4, rate: S.rate, rows: a.map((k) => forSheet(k, true)), del }); if (b.length) await sheet.send(url, { rate: S.rate, rows: b.map((k) => forSheet(k)) }); done(); continue; }
