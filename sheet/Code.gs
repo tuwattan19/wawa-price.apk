@@ -1,8 +1,8 @@
 /** @OnlyCurrentDoc ใช้ได้เฉพาะชีตนี้เท่านั้น */
-// รุ่น 4: ตารางของแอป Wawa เช็กราคา เหลือช่องที่ใช้จริง 14 ช่อง กดเรียงจากหัวช่องไหนก็ได้
+// รุ่น 5: สีบอกความหมาย แดง = แพง เขียว = ถูก เหลือง = ต้องดูเอง ราคาสำคัญตัวหนา ตารางของแอป Wawa เช็กราคา เหลือช่องที่ใช้จริง 14 ช่อง กดเรียงจากหัวช่องไหนก็ได้
 // ครั้งแรกที่แอปส่งของมาหลังวางโค้ดนี้ ตารางเดิมจะถูกจัดเป็นแบบใหม่เองหนึ่งครั้ง ช่องที่ไม่ใช้แล้วถูกซ่อน ข้อมูลไม่หาย
 // แท็บที่ซ่อนไว้ชื่อ "ข้อมูลแอป" ใช้ให้แอปจำของที่เคยส่อง อย่าลบแท็บนี้
-const VER = 4, TAB = 'ของที่เก็บ', ID = 'รหัส', PIC = 'รูป', DATA = 'ข้อมูลแอป', TIME = 'เวลาที่ส่อง', PAGE = 500;
+const VER = 5, TAB = 'ของที่เก็บ', ID = 'รหัส', PIC = 'รูป', DATA = 'ข้อมูลแอป', TIME = 'เวลาที่ส่อง', PAGE = 500;
 const PRICE = 'ราคาเปิดที่เคยตั้ง', DATE = 'วันที่', LEVEL = 'ระดับ', TOP = 'ขายแล้ว แพงสุด', LAST = 'ขายล่าสุด', COUNT = 'ขายแล้ว กี่ชิ้น', LOW = 'ยังขายอยู่ ถูกสุด', HIGH = 'ยังขายอยู่ แพงสุด', SURE = 'ยืนยันแล้วหรือยัง', PHONE = 'ส่องจากเครื่องไหน';
 const SHOWN = [PIC, DATE, 'ของแบบไหน', LEVEL, TOP, LAST, COUNT, LOW, HIGH, SURE, PRICE, 'ชื่อสินค้า', 'ลิงก์สำหรับมือถือ', PHONE];
 const WIDE = [110, 90, 130, 120, 130, 190, 190, 130, 130, 110, 110, 260, 200, 110];
@@ -13,7 +13,7 @@ const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.'
 
 function doGet(e) {
   try {
-    const q = (e && e.parameter) || {}, ss = SpreadsheetApp.getActiveSpreadsheet(), o = { ok: true, app: 'wawa-sheet', ver: VER, name: ss.getName() }, s = ss.getSheetByName(DATA), n = s ? s.getLastRow() : 0;
+    const q = (e && e.parameter) || {}, ss = SpreadsheetApp.getActiveSpreadsheet(), o = { ok: true, app: 'wawa-sheet', ver: VER, name: ss.getName() }, s = ss.getSheetByName(DATA), n = s ? s.getLastRow() : 0; paint(ss.getSheetByName(TAB));
     if (q.from !== undefined) { // ลายนิ้วมือของรูป ส่งเฉพาะบรรทัดที่แอปยังไม่มี ทีละหน้า
       const from = Math.max(0, Number(q.from) || 0), k = Math.min(PAGE, n - from); o.total = n; o.rows = k > 0 ? s.getRange(from + 1, 1, k, 2).getValues() : [];
     }
@@ -85,6 +85,16 @@ function upgrade(s, rate) {
   soft(() => s.getRange(1, 1, s.getMaxRows(), SHOWN.length).createFilter());
 }
 const flat = (v) => (v && typeof v === 'object' ? [v.t !== undefined ? new Date(v.t) : v.n, v.f || 'General'] : [v === undefined || v === null ? '' : v, 'General']);
+/** สีเป็นกฎของทั้งช่อง แถวเก่า แถวใหม่ และหลังกดเรียงจึงมีสีเอง ใส่ครั้งเดียวแล้วจดไว้ที่หัวช่องเวลา เปลี่ยนสีเองได้ที่ รูปแบบ > การจัดรูปแบบตามเงื่อนไข */
+function paint(s) {
+  try {
+    const head = s ? heads(s) : [], x = head.indexOf(TIME) + 1; if (!x || s.getRange(1, x).getNote() === 'สี 1') return;
+    const col = (h) => s.getRange(2, head.indexOf(h) + 1, s.getMaxRows() - 1, 1), rule = () => SpreadsheetApp.newConditionalFormatRule(), rules = s.getConditionalFormatRules();
+    [['แพง', '#f4b6b0', '#7a1410'], ['ถูก', '#b7e1bd', '#0f4a1f'], ['ต้องดูเอง', '#ffe999', '#4d3a00']].forEach((c) => rules.push(rule().whenTextStartsWith(c[0]).setBackground(c[1]).setFontColor(c[2]).setRanges([col(LEVEL)]).build()));
+    [[[TOP, HIGH], '#b3261e'], [[LOW], '#187535'], [[LAST], '#000000']].forEach((c) => rules.push(rule().whenNumberGreaterThan(0).setBold(true).setFontColor(c[1]).setRanges(c[0].map(col)).build()));
+    s.setConditionalFormatRules(rules); s.getRange(1, x).setNote('สี 1');
+  } catch (err) { /* ใส่สีไม่ได้ ข้อมูลก็ต้องเข้า ครั้งหน้าลองใหม่ */ }
+}
 /** หน้าตาของช่องในแถวที่เพิ่งลง */
 function looks(s, y, n) {
   s.getRange(y, SHOWN.indexOf(DATE) + 1, n, 1).setHorizontalAlignment('center'); s.getRange(y, SHOWN.indexOf(LEVEL) + 1, n, 1).setHorizontalAlignment('center').setFontWeight('bold'); s.getRange(y, SHOWN.indexOf(SURE) + 1, n, 1).setHorizontalAlignment('center');
@@ -98,7 +108,7 @@ function doPost(e) {
     const d = JSON.parse(e.postData.contents), ss = SpreadsheetApp.getActiveSpreadsheet(), notes = [], rate = Number(d.rate) || 0.23;
     if (d.store) { const t = ss.getSheetByName(TAB), x = t ? heads(t).indexOf(ID) + 1 : 0; store(ss, d.store, x ? column(t, 2, x, t.getLastRow() - 1) : []); return reply({ ok: true, ver: VER }); }
     const nice = (what, fn) => { try { fn(); } catch (err) { notes.push(what + ': ' + String(err).slice(0, 80)); } }; // แต่งหน้าตาไม่ได้ ข้อมูลก็ต้องเข้า
-    const s = ss.getSheetByName(TAB) || ss.insertSheet(TAB, 0); if (heads(s).indexOf(TIME) < 0) upgrade(s, rate);
+    const s = ss.getSheetByName(TAB) || ss.insertSheet(TAB, 0); if (heads(s).indexOf(TIME) < 0) upgrade(s, rate); paint(s);
 
     // ช่องเสริมที่แอปส่งมาแต่ตารางยังไม่มี ต่อท้ายแบบซ่อน
     const head = heads(s), extra = []; (d.rows || []).forEach((r) => Object.keys(r.cells || {}).forEach((h) => { if (HIDDEN.indexOf(h) >= 0 && head.indexOf(h) < 0 && extra.indexOf(h) < 0) extra.push(h); }));
