@@ -338,7 +338,9 @@ export function closest(r) {
   const pins = (r?.list || []).filter((i) => i.pin).map((i) => ({ m: r.lens?.find((m) => m.link === i.url) || { link: i.url, title: i.name, thumb: i.thumb, site: i.src, price: i.price, cur: "¥", sold: i.sold, at: i.at }, n: -1, set: i.pack, pin: true })), had = new Set(pins.map((x) => x.m.link));
   const l = (r?.lens || []).map((m, n) => ({ m, n, set: isLot(m.title) })).filter(({ m }) => shopPage(m) && !isDeal(m.title)), pick = l.filter((x) => (x.m.same || x.n < 8) && !had.has(x.m.link) && had.add(x.m.link));
   const rank = ({ m }) => (m.same ? 0 : 4) + (isYen(m) ? (shopOf(m) && siteRank(m) < 4 ? 0 : 1) : m.ask?.no === "ended" ? 3 : 2);
-  const best = pick.find((x) => x.m.same) || pick.find((x) => x.m.ask?.no !== "ended"); // no measure tried here orders look-alikes better than Google Lens does
+  // Lens' own order stands (three picture models did no better), except that a shop page (Amazon most of all) whose name says little of what the other results agree on gives way to the first that says it.
+  const words = (r?.query || "").split(/\s+/).filter(Boolean), says = (x) => textMatch(x.m.title, words), on = pick.filter((x) => x.m.ask?.no !== "ended"), most = Math.max(0, ...on.map(says)), seller = ({ m }) => isYen(m) && shopOf(m) && siteRank(m) < 4;
+  const best = pick.find((x) => x.m.same) || on.find((x) => seller(x) || says(x) >= 0.6 * most);
   return [...pins, ...pick.sort((a, b) => (b === best) - (a === best) || rank(a) - rank(b) || a.n - b.n)].slice(0, Math.max(4, pins.length));
 }
 /** The owner looked and said "this is the one" about listings or pages of any kind: those give the answer, with whatever a matching picture proved before. A parcel they picked keeps its price, marked as a parcel;
